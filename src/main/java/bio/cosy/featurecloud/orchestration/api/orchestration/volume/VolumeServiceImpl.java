@@ -1,10 +1,8 @@
 package bio.cosy.featurecloud.orchestration.api.orchestration.volume;
 
 import bio.cosy.featurecloud.orchestration.docker.DockerVolumeType;
+import bio.cosy.featurecloud.orchestration.execution.VolumeAdminService;
 import bio.cosy.featurecloud.orchestration.helper.ContainerNames;
-import bio.cosy.featurecloud.orchestration.service.DockerVolumeService;
-import com.github.dockerjava.api.command.CreateVolumeResponse;
-import com.github.dockerjava.api.command.InspectVolumeResponse;
 import com.github.dockerjava.api.exception.NotFoundException;
 import io.quarkus.logging.Log;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -25,24 +23,24 @@ import java.util.zip.ZipOutputStream;
 public class VolumeServiceImpl implements VolumeService {
 
     @Inject
-    DockerVolumeService dockerVolumeService;
+    VolumeAdminService volumeAdminService;
 
     @Inject
     VolumeServiceHelper volumeServiceHelper;
 
     @Override
-    public List<InspectVolumeResponse> listVolumes() {
-        return dockerVolumeService.listVolumes();
+    public List<VolumeInfoDTO> listVolumes() {
+        return volumeAdminService.listVolumes();
     }
 
     @Override
-    public InspectVolumeResponse getVolume(String name) {
-        return dockerVolumeService.getVolume(name);
+    public VolumeInfoDTO getVolume(String name) {
+        return volumeAdminService.getVolume(name);
     }
 
     @Override
     public Response createVolume(String name) {
-        CreateVolumeResponse created = dockerVolumeService.createVolume(name);
+        VolumeInfoDTO created = volumeAdminService.createVolume(name);
         return Response.status(Response.Status.CREATED).entity(created).build();
     }
 
@@ -82,11 +80,7 @@ public class VolumeServiceImpl implements VolumeService {
     @Override
     public Response downloadFiles(String name) {
         try {
-            Path tmpDir = Files.createTempDirectory("vol-download-" + name + "-");
-            dockerVolumeService.moveDataToHost(
-                    name,
-                    tmpDir.toAbsolutePath().toString()
-            );
+            Path tmpDir = volumeAdminService.downloadToLocalDir(name);
             List<Path> outputFiles;
             try (var paths = Files.walk(tmpDir)) {
                 outputFiles = paths.filter(Files::isRegularFile).toList();
@@ -114,7 +108,7 @@ public class VolumeServiceImpl implements VolumeService {
                     .header("Content-Disposition", "attachment; filename=\"" + name + ".zip\"")
                     .build();
 
-        } catch (NotFoundException e) {
+        } catch (NotFoundException | jakarta.ws.rs.NotFoundException e) {
             Log.warnf("Volume download refused: volume=%s does not exist", name);
             return Response.status(Response.Status.NOT_FOUND)
                     .entity("Output volume does not exist").build();
@@ -137,7 +131,7 @@ public class VolumeServiceImpl implements VolumeService {
     @Override
     public Response moveFilesToOutput(Long workflowId, Long workflowNodeId) {
         try {
-            dockerVolumeService.moveDataFromInputToOutput(
+            volumeAdminService.moveDataFromInputToOutput(
                     volumeServiceHelper.createWorkflowVolume(workflowId, workflowNodeId, DockerVolumeType.INPUT),
                     volumeServiceHelper.createWorkflowVolume(workflowId, workflowNodeId, DockerVolumeType.OUTPUT));
         } catch (Exception e) {
@@ -150,13 +144,13 @@ public class VolumeServiceImpl implements VolumeService {
 
     @Override
     public Response removeVolume(String name) {
-        dockerVolumeService.removeVolume(name);
+        volumeAdminService.removeVolume(name);
         return Response.ok().build();
     }
 
     @Override
     public Response removeAllVolumes() {
-        dockerVolumeService.removeAllVolumes();
+        volumeAdminService.removeAllVolumes();
         return Response.ok().build();
     }
 }

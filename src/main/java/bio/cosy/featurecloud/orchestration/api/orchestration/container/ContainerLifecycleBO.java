@@ -3,9 +3,8 @@ package bio.cosy.featurecloud.orchestration.api.orchestration.container;
 import bio.cosy.featurecloud.orchestration.api.logging.ContainerLogAO;
 import bio.cosy.featurecloud.orchestration.api.logging.ContainerLogDTO;
 import bio.cosy.featurecloud.orchestration.config.ContainerConfig;
-import bio.cosy.featurecloud.orchestration.service.DockerAppService;
-import bio.cosy.featurecloud.orchestration.service.DockerCleanupService;
-import com.github.dockerjava.api.model.Container;
+import bio.cosy.featurecloud.orchestration.execution.AppExecutionService;
+import bio.cosy.featurecloud.orchestration.execution.AppInstance;
 import io.quarkus.logging.Log;
 import io.quarkus.runtime.ShutdownEvent;
 import io.smallrye.mutiny.infrastructure.Infrastructure;
@@ -27,10 +26,7 @@ import static bio.cosy.featurecloud.orchestration.api.orchestration.container.Co
 public class ContainerLifecycleBO {
 
     @Inject
-    DockerAppService dockerAppService;
-
-    @Inject
-    DockerCleanupService dockerCleanupService;
+    AppExecutionService appExecutionService;
 
     @Inject
     ContainerRunAO containerRunAO;
@@ -62,13 +58,12 @@ public class ContainerLifecycleBO {
         }
     }
 
-    public void removeLeftovers(Optional<Container> byLabels, String containerName) {
-        Stream.concat(byLabels.stream(), dockerAppService.findOwnedByName(containerName).stream())
-                .map(Container::getId)
+    public void removeLeftovers(Optional<String> idByLabels, String containerName) {
+        Stream.concat(idByLabels.stream(), appExecutionService.getByName(containerName).map(AppInstance::id).stream())
                 .distinct()
                 .forEach(containerId -> {
                     Log.infof("Removing leftover container %s (name %s)", containerId, containerName);
-                    dockerCleanupService.cleanupContainer(containerId, true);
+                    appExecutionService.cleanupContainer(containerId, true);
                 });
     }
 
@@ -83,7 +78,7 @@ public class ContainerLifecycleBO {
     public void markStarted(Long runId, String containerId) {
         track(containerId);
         containerRunAO.updateStatus(runId, containerId, ContainerRunStatus.STARTED);
-        dockerAppService.getLogById(containerId)
+        appExecutionService.getLogById(containerId)
                 .emitOn(Infrastructure.getDefaultExecutor())
                 .subscribe()
                 .with(log -> storeLog(runId, containerId, log),
@@ -92,7 +87,7 @@ public class ContainerLifecycleBO {
     }
 
     public void stopContainer(String containerId, boolean removeVolumes) {
-        dockerCleanupService.cleanupContainer(containerId, removeVolumes);
+        appExecutionService.cleanupContainer(containerId, removeVolumes);
         forget(containerId);
     }
 

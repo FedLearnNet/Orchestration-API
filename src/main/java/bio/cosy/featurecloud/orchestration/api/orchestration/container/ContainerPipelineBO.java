@@ -6,6 +6,7 @@ import bio.cosy.featurecloud.orchestration.docker.LabelsHelper;
 import bio.cosy.featurecloud.orchestration.service.*;
 import tools.jackson.databind.ObjectMapper;
 import com.github.dockerjava.api.command.CreateContainerResponse;
+import com.github.dockerjava.api.model.Container;
 import io.quarkus.logging.Log;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -42,7 +43,7 @@ public class ContainerPipelineBO {
         enrichConfig(createDTO);
         createDTO.setAppImage(pipelineImage(createDTO.getAppImage(), config.imagePrefix(), config.imageTag()));
         containerLifecycleBO.removeLeftovers(
-                dockerAppService.findByLabels(LabelsHelper.createLabelsForPipeline(createDTO.getPipelineId())),
+                dockerAppService.findByLabels(LabelsHelper.createLabelsForPipeline(createDTO.getPipelineId())).map(Container::getId),
                 createDTO.getContainerName());
         dockerPullService.loadPipelineImage(createDTO.getAppImage());
 

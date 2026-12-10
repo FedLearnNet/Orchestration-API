@@ -1,8 +1,9 @@
 package bio.cosy.featurecloud.orchestration.api.orchestration.volume;
 
 import bio.cosy.featurecloud.orchestration.docker.DockerVolumeType;
+import bio.cosy.featurecloud.orchestration.execution.VolumeAdminService;
+import bio.cosy.featurecloud.orchestration.execution.VolumeExecutionService;
 import bio.cosy.featurecloud.orchestration.helper.ContainerNames;
-import bio.cosy.featurecloud.orchestration.service.DockerVolumeService;
 import io.quarkus.logging.Log;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -16,12 +17,15 @@ import java.nio.file.Path;
 public class VolumeServiceHelper {
 
     @Inject
-    DockerVolumeService dockerVolumeService;
+    VolumeAdminService volumeAdminService;
+
+    @Inject
+    VolumeExecutionService volumeExecutionService;
 
     public Response moveIntoVolume(String name, Path file, String fileName) {
         Log.infof("Uploading file %s to volume %s", fileName, name);
         try {
-            dockerVolumeService.moveDataToWorkspace(name, file, fileName);
+            volumeAdminService.uploadFile(name, file, fileName);
             return Response.noContent().build();
         } catch (Exception e) {
             Log.errorf(e, "Upload of %s into volume %s failed", fileName, name);
@@ -29,13 +33,13 @@ public class VolumeServiceHelper {
         }
     }
 
-    // created before the copy: Docker would create a missing volume without the workflow labels,
+    // created before the copy: the backend would create a missing volume without the workflow labels,
     // so the workflow cleanup would not find it, and labels cannot be added later
     public String createWorkflowVolume(Long workflowId, Long workflowNodeId, DockerVolumeType type) {
         String name = type == DockerVolumeType.INPUT
                 ? ContainerNames.inputVolume(workflowId, workflowNodeId)
                 : ContainerNames.outputVolume(workflowId, workflowNodeId);
-        return dockerVolumeService.createVolume(workflowId, type, name).getName();
+        return volumeExecutionService.ensureVolume(workflowId, type, name);
     }
 
     public void deleteQuietly(Path file) {
