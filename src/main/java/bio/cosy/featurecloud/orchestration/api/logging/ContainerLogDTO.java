@@ -9,16 +9,10 @@ import lombok.EqualsAndHashCode;
 @Data
 @EqualsAndHashCode(callSuper = true)
 @RegisterForReflection
-public class ContainerLogDTO  extends BaseDTO {
-    private Long appId;
+public class ContainerLogDTO extends BaseDTO {
 
+    private Long executionAttemptId;
     private String appImage;
-
-    private Long workflowId;
-
-    private Long workflowStep;
-
-    private Long workflowMaxSteps;
 
     private String containerName;
 
@@ -27,16 +21,14 @@ public class ContainerLogDTO  extends BaseDTO {
     String log;
 
     public ContainerLogDTO(
-            @ProjectedFieldName("containerRun.appId") Long appId,
-            @ProjectedFieldName("containerRun.appImage") String appImage,
-            @ProjectedFieldName("containerRun.workflowId") Long workflowId,
-            @ProjectedFieldName("containerRun.containerName") String containerName,
+            @ProjectedFieldName("containerRun.executionAttemptId") Long executionAttemptId,
+            @ProjectedFieldName("containerRun.image.name") String appImage,
+            @ProjectedFieldName("containerRun.name") String containerName,
             @ProjectedFieldName("containerRun.containerId") String containerId,
             String log
     ) {
-        this.appId = appId;
+        this.executionAttemptId = executionAttemptId;
         this.appImage = appImage;
-        this.workflowId = workflowId;
         this.containerName = containerName;
         this.containerId = containerId;
         this.log = log;

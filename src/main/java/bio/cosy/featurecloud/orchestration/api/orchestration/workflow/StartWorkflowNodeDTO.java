@@ -1,22 +1,21 @@
 package bio.cosy.featurecloud.orchestration.api.orchestration.workflow;
 
 import bio.cosy.featurecloud.orchestration.api.orchestration.workflow.actions.WorkflowNodeInputActionDTO;
+import bio.cosy.featurecloud.orchestration.base.BaseStartDTO;
 import bio.cosy.featurecloud.orchestration.helper.ContainerNames;
-import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import lombok.Data;
+import lombok.EqualsAndHashCode;
 
 import java.util.ArrayList;
 import java.util.List;
 
+@EqualsAndHashCode(callSuper = true)
 @Data
-public class StartWorkflowNodeDTO {
+public class StartWorkflowNodeDTO extends BaseStartDTO {
 
     @NotNull(message = "workflowNodeId cannot be null")
     private Long workflowNodeId;
-
-    @NotBlank(message = "appImage cannot be blank")
-    private String appImage;
 
     @NotNull(message = "workflowId cannot be null")
     private Long workflowId;
@@ -33,8 +32,6 @@ public class StartWorkflowNodeDTO {
 
     private Boolean enableRemoteResultSaving = false;
 
-    private List<String> environments = new ArrayList<>();
-
     // container of an external database joined to the app's network
     private String externalSource;
 
@@ -48,12 +45,5 @@ public class StartWorkflowNodeDTO {
 
     public String getOutputVolumeName() {
         return ContainerNames.outputVolume(workflowId, workflowNodeId);
-    }
-
-
-    public void addEnvironment(String env) {
-        if (env != null && !env.isBlank()) {
-            environments.add(env);
-        }
     }
 }

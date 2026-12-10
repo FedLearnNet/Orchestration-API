@@ -1,6 +1,10 @@
 package bio.cosy.featurecloud.orchestration.api.orchestration.container;
 
 import bio.cosy.featurecloud.orchestration.api.logging.ContainerLogEntity;
+import bio.cosy.featurecloud.orchestration.api.orchestration.OrchestrationEntityStatus;
+import bio.cosy.featurecloud.orchestration.api.orchestration.image.ContainerRunImageEntity;
+import bio.cosy.featurecloud.orchestration.api.orchestration.network.ContainerRunNetworkEntity;
+import bio.cosy.featurecloud.orchestration.api.orchestration.volume.ContainerRunVolumeEntity;
 import bio.cosy.featurecloud.orchestration.base.BaseEntity;
 import jakarta.persistence.*;
 import lombok.Getter;
@@ -14,26 +18,41 @@ import java.util.Set;
 @Table(name = "container_runs")
 public class ContainerRunEntity extends BaseEntity {
 
-    @Column(name = "app_id", nullable = false)
-    private Long appId;
-
-    @Column(name = "app_image", nullable = false)
-    private String appImage;
-
-    @Column(name = "workflow_id", nullable = false)
-    private Long workflowId;
-
-    @Column(name = "container_name", nullable = false)
-    private String containerName;
+    @Column(name = "name", nullable = false)
+    private String name;
 
     @Column(name = "container_id")
     private String containerId;
 
     @Enumerated(EnumType.STRING)
-    private ContainerRunStatus status;
+    private OrchestrationEntityStatus status;
+
+    @Column(name = "execution_attempt_id")
+    private Long executionAttemptId;
 
     @Column(name = "exit_code")
     private Integer exitCode;
+
+    @Column(name = "removed")
+    private Boolean removed;
+
+    @ManyToOne(cascade = CascadeType.REFRESH)
+    @JoinColumn(name = "image_id")
+    private ContainerRunImageEntity image;
+
+    @ManyToMany
+    @JoinTable(
+            name = "container_linked_networks",
+            joinColumns = @JoinColumn(name = "container_id"),
+            inverseJoinColumns = @JoinColumn(name = "network_id"))
+    private Set<ContainerRunNetworkEntity> networks;
+
+    @ManyToMany
+    @JoinTable(
+            name = "container_linked_volumes",
+            joinColumns = @JoinColumn(name = "container_id"),
+            inverseJoinColumns = @JoinColumn(name = "volume_id"))
+    private Set<ContainerRunVolumeEntity> volumes;
 
     @OneToMany(mappedBy = "containerRun", cascade = CascadeType.ALL)
     private Set<ContainerLogEntity> logs;

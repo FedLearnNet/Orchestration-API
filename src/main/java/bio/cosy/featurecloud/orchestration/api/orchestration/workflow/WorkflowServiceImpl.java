@@ -40,12 +40,12 @@ public class WorkflowServiceImpl implements WorkflowService {
             containerNetworkEnv.getNetworkEnvVariables(port, path, host,
                             createDTO.getNeedsFederatedLearningAccess())
                     .forEach(createDTO::addEnvironment);
-            createDTO.addEnvironment("DATA_DIR=" + VOLUME_PATH.get(DockerVolumeType.INPUT));
-            createDTO.addEnvironment("ENABLE_LOCAL_RESULT_SAVING=true");
-            createDTO.addEnvironment("ENABLE_REMOTE_RESULT_SAVING=" + Boolean.TRUE.equals(createDTO.getEnableRemoteResultSaving()));
-            createDTO.addEnvironment("OUTPUT_DIR=" + VOLUME_PATH.get(DockerVolumeType.OUTPUT));
-            createDTO.addEnvironment("SEND_CONSOLE_LOG=true");
-            createDTO.addEnvironment("DEV_MODE=false");
+            createDTO.addEnv("DATA_DIR", VOLUME_PATH.get(DockerVolumeType.INPUT));
+            createDTO.addEnv("ENABLE_LOCAL_RESULT_SAVING", true);
+            createDTO.addEnv("ENABLE_REMOTE_RESULT_SAVING", Boolean.TRUE.equals(createDTO.getEnableRemoteResultSaving()));
+            createDTO.addEnv("OUTPUT_DIR", VOLUME_PATH.get(DockerVolumeType.OUTPUT));
+            createDTO.addEnv("SEND_CONSOLE_LOG", true);
+            createDTO.addEnv("DEV_MODE", false);
         }
         return workflowNodeBO.startContainer(createDTO);
     }

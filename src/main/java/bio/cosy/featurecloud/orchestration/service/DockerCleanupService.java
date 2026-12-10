@@ -1,5 +1,6 @@
 package bio.cosy.featurecloud.orchestration.service;
 
+import bio.cosy.featurecloud.orchestration.api.orchestration.container.ContainerRunAO;
 import bio.cosy.featurecloud.orchestration.helper.NamingService;
 import com.github.dockerjava.api.DockerClient;
 import com.github.dockerjava.api.model.Container;
@@ -28,6 +29,9 @@ public class DockerCleanupService {
 
     @Inject
     DockerClient dockerClient;
+
+    @Inject
+    ContainerRunAO containerRunAO;
 
     public void removeImage(String name) {
         try {

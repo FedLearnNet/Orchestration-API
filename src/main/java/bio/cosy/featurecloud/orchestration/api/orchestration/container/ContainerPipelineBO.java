@@ -3,16 +3,15 @@ package bio.cosy.featurecloud.orchestration.api.orchestration.container;
 import bio.cosy.featurecloud.orchestration.config.PipelineConfig;
 import bio.cosy.featurecloud.orchestration.docker.ContainerNetworkAccess;
 import bio.cosy.featurecloud.orchestration.docker.LabelsHelper;
-import bio.cosy.featurecloud.orchestration.service.*;
-import tools.jackson.databind.ObjectMapper;
+import bio.cosy.featurecloud.orchestration.service.DockerAppService;
+import bio.cosy.featurecloud.orchestration.service.DockerNetworkService;
+import bio.cosy.featurecloud.orchestration.service.DockerPullService;
 import com.github.dockerjava.api.command.CreateContainerResponse;
 import io.quarkus.logging.Log;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.BadRequestException;
-import tools.jackson.core.JacksonException;
-
-import java.util.Optional;
+import tools.jackson.databind.ObjectMapper;
 
 @ApplicationScoped
 public class ContainerPipelineBO {
@@ -31,10 +30,7 @@ public class ContainerPipelineBO {
 
     @Inject
     PipelineConfig config;
-
-    @Inject
-    ObjectMapper objectMapper;
-
+    
 
     public CreateContainerResponse startPipeline(StartPipelineDTO createDTO) {
         Log.infof("Starting container process for pipeline ID: %d",
@@ -72,11 +68,11 @@ public class ContainerPipelineBO {
     }
 
     private void enrichConfig(StartPipelineDTO createDTO) {
-        addEnv(createDTO, "RUN_MODE", createDTO.getRunMode().name());
+        createDTO.addEnv("RUN_MODE", createDTO.getRunMode().name());
         if (createDTO.getRunMode() == PipelineRunMode.LOCAL_BUILD) {
-            addEnv(createDTO, "USE_BUILDX", false);
-            addEnv(createDTO, "DOCKER_LOGIN", false);
-            addEnv(createDTO, "REPO_PATH", config.repoPath());
+            createDTO.addEnv("USE_BUILDX", false);
+            createDTO.addEnv("DOCKER_LOGIN", false);
+            createDTO.addEnv("REPO_PATH", config.repoPath());
             return;
         }
         if (config.dockerPassword().isEmpty() && config.dockerLogin()) {
@@ -87,35 +83,23 @@ public class ContainerPipelineBO {
             Log.errorf("Pipeline configuration is missing required Docker registry. Please set PIPELINE_DOCKER_REGISTRY environment variable.");
             throw new BadRequestException("Pipeline configuration is missing required Docker registry. Please set PIPELINE_DOCKER_REGISTRY environment variable.");
         }
-        addEnv(createDTO, "USE_BUILDX", config.useBuildx());
-        addEnv(createDTO, "BUILDX_PLATFORMS", toJsonArray(config.buildxPlatforms()));
-        addEnv(createDTO, "BUILDX_SBOM", config.buildxSbom());
-        addEnv(createDTO, "BUILDX_NO_DEFAULT_OCI_ARTIFACT", config.buildxNoDefaultOciArtifacts().orElse(true));
-        addOptionalEnv(createDTO, "BUILDX_PROVENANCE_MODE", config.buildxProvenanceMode());
-        addEnv(createDTO, "COSIGN_SIGN", config.cosignSign());
-        addEnv(createDTO, "DOCKER_LOGIN", config.dockerLogin());
-        addEnv(createDTO, "DOCKER_REGISTRY", config.dockerRegistry().get());
-        addEnv(createDTO, "DOCKER_GROUP", config.dockerGroup());
-        addEnv(createDTO, "DOCKER_USERNAME", config.dockerUsername());
-        addEnv(createDTO, "DOCKER_PASSWORD", config.dockerPassword().orElse(""));
+        createDTO.addEnv("USE_BUILDX", config.useBuildx());
+        createDTO.addJsonArrayEnv("BUILDX_PLATFORMS", config.buildxPlatforms());
+        createDTO.addEnv("BUILDX_SBOM", config.buildxSbom());
+        createDTO.addEnv("BUILDX_NO_DEFAULT_OCI_ARTIFACT", config.buildxNoDefaultOciArtifacts().orElse(true));
+
+        createDTO.addOptionalEnv("BUILDX_PROVENANCE_MODE", config.buildxProvenanceMode());
+        createDTO.addEnv("COSIGN_SIGN", config.cosignSign());
+        createDTO.addEnv("DOCKER_LOGIN", config.dockerLogin());
+        createDTO.addEnv("DOCKER_REGISTRY", config.dockerRegistry().get());
+
+        createDTO.addEnv("DOCKER_GROUP", config.dockerGroup());
+        createDTO.addEnv("DOCKER_USERNAME", config.dockerUsername());
+        createDTO.addEnv("DOCKER_PASSWORD", config.dockerPassword().orElse(""));
+
         // only needed to clone private tool repositories
-        addOptionalEnv(createDTO, "REPO_TOKEN", config.repoToken());
-        addEnv(createDTO, "REPO_PATH", config.repoPath());
+        createDTO.addOptionalEnv("REPO_TOKEN", config.repoToken());
+        createDTO.addEnv("REPO_PATH", config.repoPath());
     }
 
-    private void addEnv(StartPipelineDTO dto, String key, Object value) {
-        dto.addEnvironment(key + "=" + value);
-    }
-
-    private void addOptionalEnv(StartPipelineDTO dto, String key, Optional<?> value) {
-        value.ifPresent(v -> dto.addEnvironment(key + "=" + v));
-    }
-
-    private String toJsonArray(Object value) {
-        try {
-            return objectMapper.writeValueAsString(value);
-        } catch (JacksonException e) {
-            throw new BadRequestException("Failed to serialize pipeline configuration value", e);
-        }
-    }
 }

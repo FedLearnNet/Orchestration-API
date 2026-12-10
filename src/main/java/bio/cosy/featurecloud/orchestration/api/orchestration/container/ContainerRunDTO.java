@@ -1,5 +1,6 @@
 package bio.cosy.featurecloud.orchestration.api.orchestration.container;
 
+import bio.cosy.featurecloud.orchestration.api.orchestration.OrchestrationEntityStatus;
 import bio.cosy.featurecloud.orchestration.base.BaseDTO;
 import io.quarkus.runtime.annotations.RegisterForReflection;
 import lombok.AllArgsConstructor;
@@ -23,7 +24,7 @@ public class ContainerRunDTO extends BaseDTO {
 
     private String containerId;
 
-    private ContainerRunStatus status;
+    private OrchestrationEntityStatus status;
 
     private Integer exitCode;
 }

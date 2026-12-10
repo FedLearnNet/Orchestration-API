@@ -2,6 +2,7 @@ package bio.cosy.featurecloud.orchestration.api.logging;
 
 import bio.cosy.featurecloud.orchestration.api.orchestration.container.ContainerRunAO;
 import bio.cosy.featurecloud.orchestration.api.orchestration.container.ContainerRunEntity;
+import bio.cosy.featurecloud.orchestration.config.ContainerConfig;
 import io.quarkus.hibernate.orm.panache.PanacheRepository;
 import io.quarkus.logging.Log;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -40,12 +41,13 @@ public class ContainerLogAO implements PanacheRepository<ContainerLogEntity> {
         logEntity.setLog(log);
         persist(logEntity);
         return new ContainerLogDTO(
-                containerRunEntity.get().getAppId(),
-                containerRunEntity.get().getAppImage(),
-                containerRunEntity.get().getWorkflowId(),
-                containerRunEntity.get().getContainerName(),
+                containerRunEntity.get().getExecutionAttemptId(),
+                containerRunEntity.get().getImage().getName(),
+                containerRunEntity.get().getName(),
                 containerRunEntity.get().getContainerId(),
                 log
         );
     }
+
+
 }

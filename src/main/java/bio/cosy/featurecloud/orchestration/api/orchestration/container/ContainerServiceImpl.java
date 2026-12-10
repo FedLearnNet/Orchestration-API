@@ -1,6 +1,5 @@
 package bio.cosy.featurecloud.orchestration.api.orchestration.container;
 
-import io.quarkus.logging.Log;
 import bio.cosy.featurecloud.orchestration.api.logging.ContainerLogAO;
 import bio.cosy.featurecloud.orchestration.api.logging.ContainerLogDTO;
 import bio.cosy.featurecloud.orchestration.config.ContainerConfig;
@@ -8,6 +7,7 @@ import bio.cosy.featurecloud.orchestration.helper.ContainerNetworkEnv;
 import bio.cosy.featurecloud.orchestration.service.DockerAppService;
 import com.github.dockerjava.api.command.CreateContainerResponse;
 import com.github.dockerjava.api.model.Container;
+import io.quarkus.logging.Log;
 import io.smallrye.mutiny.Multi;
 import io.smallrye.mutiny.Uni;
 import io.smallrye.mutiny.infrastructure.Infrastructure;
@@ -129,8 +129,8 @@ public class ContainerServiceImpl implements ContainerService {
             containerNetworkEnv.getNetworkEnvVariables(port, path, host,
                             false)
                     .forEach(createDTO::addEnvironment);
-            createDTO.addEnvironment("SEND_CONSOLE_LOG=" + Boolean.toString(sendConsoleLog));
-            createDTO.addEnvironment("DEV_MODE=false");
+            createDTO.addEnv("SEND_CONSOLE_LOG", Boolean.toString(sendConsoleLog));
+            createDTO.addEnv("DEV_MODE", false);
         }
         return appBO.startContainer(createDTO);
     }
