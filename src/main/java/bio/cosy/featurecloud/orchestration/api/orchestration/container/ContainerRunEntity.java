@@ -10,6 +10,7 @@ import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.Setter;
 
+import java.util.HashSet;
 import java.util.Set;
 
 @Setter
@@ -20,6 +21,10 @@ public class ContainerRunEntity extends BaseEntity {
 
     @Column(name = "name", nullable = false)
     private String name;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "type")
+    private ContainerRunType type;
 
     @Column(name = "container_id")
     private String containerId;
@@ -43,17 +48,21 @@ public class ContainerRunEntity extends BaseEntity {
     @ManyToMany
     @JoinTable(
             name = "container_linked_networks",
-            joinColumns = @JoinColumn(name = "container_id"),
+            joinColumns = @JoinColumn(name = "container_run_id"),
             inverseJoinColumns = @JoinColumn(name = "network_id"))
-    private Set<ContainerRunNetworkEntity> networks;
+    private Set<ContainerRunNetworkEntity> networks = new HashSet<>();
 
     @ManyToMany
     @JoinTable(
             name = "container_linked_volumes",
-            joinColumns = @JoinColumn(name = "container_id"),
+            joinColumns = @JoinColumn(name = "container_run_id"),
             inverseJoinColumns = @JoinColumn(name = "volume_id"))
-    private Set<ContainerRunVolumeEntity> volumes;
+    private Set<ContainerRunVolumeEntity> volumes = new HashSet<>();
 
     @OneToMany(mappedBy = "containerRun", cascade = CascadeType.ALL)
     private Set<ContainerLogEntity> logs;
+
+    public boolean isActive() {
+        return status != null && status.isActive();
+    }
 }

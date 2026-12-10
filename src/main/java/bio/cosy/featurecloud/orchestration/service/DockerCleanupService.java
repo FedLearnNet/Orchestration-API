@@ -1,15 +1,18 @@
 package bio.cosy.featurecloud.orchestration.service;
 
 import bio.cosy.featurecloud.orchestration.api.orchestration.container.ContainerRunAO;
+import bio.cosy.featurecloud.orchestration.api.orchestration.image.ContainerRunImageAO;
+import bio.cosy.featurecloud.orchestration.api.orchestration.volume.ContainerRunVolumeAO;
+import bio.cosy.featurecloud.orchestration.docker.DockerLabels;
+import bio.cosy.featurecloud.orchestration.docker.LabelsHelper;
 import bio.cosy.featurecloud.orchestration.helper.NamingService;
 import com.github.dockerjava.api.DockerClient;
 import com.github.dockerjava.api.model.Container;
-import bio.cosy.featurecloud.orchestration.docker.DockerLabels;
-import bio.cosy.featurecloud.orchestration.docker.LabelsHelper;
+import io.quarkus.logging.Log;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.NotFoundException;
-import io.quarkus.logging.Log;
+
 import java.util.List;
 
 @ApplicationScoped
@@ -33,16 +36,27 @@ public class DockerCleanupService {
     @Inject
     ContainerRunAO containerRunAO;
 
+    @Inject
+    ContainerRunImageAO containerRunImageAO;
+
+    @Inject
+    ContainerRunVolumeAO containerRunVolumeAO;
+
     public void removeImage(String name) {
         try {
             dockerClient.removeImageCmd(name).withForce(true).exec();
+            containerRunImageAO.markRemoved(name);
             Log.infof("Removed image %s", name);
+        } catch (com.github.dockerjava.api.exception.NotFoundException e) {
+            containerRunImageAO.markRemoved(name);
+            Log.infof("Image %s is already removed", name);
         } catch (Exception e) {
             Log.warnf("Failed to remove image %s: %s", name, e.getMessage());
         }
     }
 
-    // stops and removes the container with its dedicated networks; its named volumes only when asked
+    // stops and removes the container with its dedicated networks and updates its run;
+    // its volumes only when asked, also tracked ones of a container that is already gone
     public void cleanupContainer(String containerId, boolean removeVolumes) {
         Container container;
         try {
@@ -50,6 +64,10 @@ public class DockerCleanupService {
         } catch (NotFoundException e) {
             Log.warnf("Skipping cleanup: container=%s system_name=%s is already removed", containerId, NamingService.getSystemName());
             dockerNetworkService.removeDedicatedNetworksOf(containerId);
+            containerRunAO.markRemoved(containerId);
+            if (removeVolumes) {
+                removeTrackedVolumes(containerId);
+            }
             return;
         }
         // Check ownership even for direct cleanup requests and even when volumes are kept.
@@ -64,17 +82,18 @@ public class DockerCleanupService {
                 removeVolumes);
 
         if ("running".equalsIgnoreCase(container.getState())) {
+            containerRunAO.markStopRequested(containerId);
             dockerAppService.stopContainer(containerId);
         }
 
         // dedicated networks first, while the container can still be inspected
-        dockerNetworkExternalDBService.removeForwarder(containerId);
-        dockerNetworkService.removeDedicatedNetwork(containerId);
+        releaseNetworks(containerId);
 
         if (!dockerAppService.removeApplication(containerId)) {
             throw new IllegalStateException("Failed to remove container " + containerId
                     + " for system_name=" + NamingService.getSystemName() + "; retaining its volumes");
         }
+        containerRunAO.markRemoved(containerId);
 
         if (removeVolumes && container.getMounts() != null) {
             container.getMounts().forEach(mount -> {
@@ -84,6 +103,18 @@ public class DockerCleanupService {
                 }
             });
         }
+        if (removeVolumes) {
+            removeTrackedVolumes(containerId);
+        }
+    }
+
+    private void removeTrackedVolumes(String containerId) {
+        containerRunVolumeAO.findRemovableNamesOfContainer(containerId).forEach(dockerVolumeService::removeVolume);
+    }
+
+    public void releaseNetworks(String containerId) {
+        dockerNetworkExternalDBService.removeForwarder(containerId);
+        dockerNetworkService.removeDedicatedNetwork(containerId);
     }
 
     public void cleanupWorkflow(Long workflowId) {

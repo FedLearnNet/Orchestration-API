@@ -10,6 +10,7 @@ import bio.cosy.featurecloud.orchestration.docker.LabelsHelper;
 import com.github.dockerjava.api.DockerClient;
 import com.github.dockerjava.api.async.ResultCallback;
 import com.github.dockerjava.api.command.CreateContainerResponse;
+import com.github.dockerjava.api.command.InspectContainerResponse;
 import com.github.dockerjava.api.command.PullImageResultCallback;
 import com.github.dockerjava.api.exception.ConflictException;
 import com.github.dockerjava.api.model.*;
@@ -20,10 +21,7 @@ import jakarta.inject.Inject;
 import jakarta.ws.rs.NotFoundException;
 import org.apache.commons.lang3.StringUtils;
 
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Map;
-import java.util.Optional;
+import java.util.*;
 
 import static bio.cosy.featurecloud.orchestration.service.DockerVolumeService.volumeMount;
 
@@ -134,7 +132,17 @@ public class DockerAppService {
                 .withShowAll(true)
                 .exec()
                 .stream()
+                .filter(container -> container.getNames() != null
+                        && Arrays.asList(container.getNames()).contains("/" + name))
                 .findFirst();
+    }
+
+    public Optional<InspectContainerResponse> findInspected(String containerId) {
+        try {
+            return Optional.of(dockerClient.inspectContainerCmd(containerId).exec());
+        } catch (com.github.dockerjava.api.exception.NotFoundException e) {
+            return Optional.empty();
+        }
     }
 
     public Container getById(String id) {

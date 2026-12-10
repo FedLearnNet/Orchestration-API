@@ -1,8 +1,11 @@
 package bio.cosy.featurecloud.orchestration.api.orchestration.workflow;
 
+import bio.cosy.featurecloud.orchestration.service.DockerCleanupService;
 import bio.cosy.featurecloud.orchestration.api.orchestration.container.ContainerLifecycleBO;
 import bio.cosy.featurecloud.orchestration.api.orchestration.container.ContainerRunAO;
 import bio.cosy.featurecloud.orchestration.api.orchestration.container.ContainerRunEntity;
+import bio.cosy.featurecloud.orchestration.api.orchestration.container.ContainerRunType;
+import bio.cosy.featurecloud.orchestration.api.orchestration.image.ContainerRunImageEntity;
 import bio.cosy.featurecloud.orchestration.api.orchestration.workflow.actions.WorkflowNodeInputActionDTO;
 import bio.cosy.featurecloud.orchestration.docker.ContainerNetworkAccess;
 import bio.cosy.featurecloud.orchestration.docker.DockerVolumeType;
@@ -18,6 +21,8 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.NotFoundException;
+
+import java.util.List;
 
 @ApplicationScoped
 public class WorkflowNodeBO {
@@ -36,6 +41,9 @@ public class WorkflowNodeBO {
 
     @Inject
     ContainerLifecycleBO containerLifecycleBO;
+
+    @Inject
+    DockerCleanupService dockerCleanupService;
 
     @Inject
     DockerNetworkService dockerNetworkService;
@@ -57,17 +65,20 @@ public class WorkflowNodeBO {
         containerLifecycleBO.removeLeftovers(
                 dockerAppService.findByLabels(LabelsHelper.createLabelsForWorkflowNode(createDTO.getWorkflowId(), createDTO.getWorkflowNodeId())),
                 createDTO.getContainerName());
-        dockerPullService.loadApplicationImage(createDTO.getAppImage());
+        ContainerRunImageEntity image = dockerPullService.loadApplicationImage(createDTO.getAppImage());
 
         CreateContainerResponse response;
-        ContainerRunEntity run = containerRunAO.create(createDTO);
+        ContainerRunEntity run = containerRunAO.create(createDTO.getContainerName(), ContainerRunType.WORKFLOW_NODE,
+                image.getId(), createDTO.getExecutionAttemptId());
 
         try {
             Log.info("Volumes required for this container - preparing input and output volumes");
             String outputVolumeName = ensureOutputVolume(createDTO);
             //First output, then input to ensure data consistency
             String inputVolumeName = ensureInputVolume(createDTO);
+            containerRunAO.linkVolumes(run.getId(), List.of(outputVolumeName, inputVolumeName));
             response = dockerAppService.startApplication(createDTO, inputVolumeName, outputVolumeName);
+            containerRunAO.setContainerId(run.getId(), response.getId());
 
             dockerNetworkService.connectContainerToNetworks(response.getId(), access);
             dockerNetworkExternalDBService.connectExternalSource(response.getId(), createDTO.getExternalSource());
@@ -75,11 +86,12 @@ public class WorkflowNodeBO {
             Log.errorf(e, "Failed to start container for workflow %d node %d (image %s, name %s): %s",
                     createDTO.getWorkflowId(), createDTO.getWorkflowNodeId(),
                     createDTO.getAppImage(), createDTO.getContainerName(), e.getMessage());
+            containerLifecycleBO.abortStart(run.getId(), createDTO.getContainerName());
             throw e;
         }
 
         Log.infof("Container started successfully with ID: %s", response.getId());
-        containerLifecycleBO.markStarted(run.getId(), response.getId());
+        containerLifecycleBO.markStarted(run.getId(), response.getId(), true);
         return response;
     }
 
@@ -130,6 +142,6 @@ public class WorkflowNodeBO {
 
     public void stopContainerStep(String step, boolean removeVolumes) {
         dockerAppService.listByLabels(LabelsHelper.createLabelsForStepSearch(step))
-                .forEach(container -> containerLifecycleBO.stopContainer(container.getId(), removeVolumes));
+                .forEach(container -> dockerCleanupService.cleanupContainer(container.getId(), removeVolumes));
     }
 }

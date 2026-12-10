@@ -1,5 +1,6 @@
 package bio.cosy.featurecloud.orchestration.api.orchestration.container;
 
+import bio.cosy.featurecloud.orchestration.service.DockerCleanupService;
 import bio.cosy.featurecloud.orchestration.api.logging.ContainerLogAO;
 import bio.cosy.featurecloud.orchestration.api.logging.ContainerLogDTO;
 import bio.cosy.featurecloud.orchestration.config.ContainerConfig;
@@ -37,7 +38,10 @@ public class ContainerServiceImpl implements ContainerService {
     ContainerPipelineBO pipelineBO;
 
     @Inject
-    ContainerLifecycleBO containerLifecycleBO;
+    DockerCleanupService dockerCleanupService;
+
+    @Inject
+    ContainerRunCleanupBO runCleanupBO;
 
     @Inject
     ContainerLogAO containerLogAO;
@@ -116,6 +120,13 @@ public class ContainerServiceImpl implements ContainerService {
     }
 
     @Override
+    public Response cleanupClosedRuns(OpenRunsDTO openRuns) {
+        return runCleanupBO.cleanupClosedRunsInBackground(openRuns)
+                ? Response.accepted().build()
+                : Response.status(Response.Status.CONFLICT).build();
+    }
+
+    @Override
     @Transactional
     public List<ContainerLogDTO> getRunLogs(Long id) {
         return containerLogAO.findByContainerRun(id);
@@ -147,7 +158,7 @@ public class ContainerServiceImpl implements ContainerService {
     @Override
     public Response cleanupWorkflow(String containerId, boolean cleanup) {
         try {
-            containerLifecycleBO.stopContainer(containerId, cleanup);
+            dockerCleanupService.cleanupContainer(containerId, cleanup);
             return Response.ok().build();
         } catch (NotFoundException e) {
             return Response.ok().build();

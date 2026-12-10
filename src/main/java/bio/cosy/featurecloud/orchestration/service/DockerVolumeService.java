@@ -1,6 +1,7 @@
 package bio.cosy.featurecloud.orchestration.service;
 
 
+import bio.cosy.featurecloud.orchestration.api.orchestration.volume.ContainerRunVolumeAO;
 import bio.cosy.featurecloud.orchestration.config.ContainerConfig;
 import bio.cosy.featurecloud.orchestration.docker.DockerLabels;
 import bio.cosy.featurecloud.orchestration.docker.DockerVolumeType;
@@ -54,6 +55,9 @@ public class DockerVolumeService {
 
     @Inject
     DockerAppService dockerAppService;
+
+    @Inject
+    ContainerRunVolumeAO containerRunVolumeAO;
 
 
     public List<InspectVolumeResponse> listVolumes() {
@@ -110,10 +114,13 @@ public class DockerVolumeService {
             Log.infof("Removing volume=%s system_name=%s", name, NamingService.getSystemName());
             dockerClient.removeVolumeCmd(name)
                     .exec();
+            containerRunVolumeAO.markRemoved(name);
             Log.infof("Successfully removed volume: %s", name);
         } catch (NotFoundException e) {
+            containerRunVolumeAO.markRemoved(name);
             Log.warnf("Volume %s is already removed (system_name=%s)", name, NamingService.getSystemName());
         } catch (Exception e) {
+            containerRunVolumeAO.markRemovalFailed(name);
             Log.warnf("Failed to remove volume %s: %s", name, e.getMessage());
         }
     }
@@ -133,12 +140,7 @@ public class DockerVolumeService {
 
     public CreateVolumeResponse createVolume(String volumeName) {
         Log.infof("Creating new volume with name: %s", volumeName);
-        CreateVolumeResponse volume = dockerClient.createVolumeCmd()
-                .withLabels(LabelsHelper.createLabels())
-                .withName(volumeName)
-                .exec();
-        Log.infof("Volume created successfully: %s", volumeName);
-        return volume;
+        return createTrackedVolume(volumeName, LabelsHelper.createLabels());
     }
 
     public CreateVolumeResponse createVolume(Long workflowId, DockerVolumeType dockerVolumeType, String name) {
@@ -147,13 +149,24 @@ public class DockerVolumeService {
         Map<String, String> labels = LabelsHelper.createLabelsWorkflow(workflowId);
         labels.put(DockerLabels.FEATURE_CLOUD_VOLUME_TYPE.toString(), dockerVolumeType.toString());
 
-        CreateVolumeResponse volume = dockerClient.createVolumeCmd()
-                .withName(name)
-                .withLabels(labels)
-                .exec();
-
+        CreateVolumeResponse volume = createTrackedVolume(name, labels);
         Log.infof("Volume '%s' created successfully for workflow %d", name, workflowId);
         return volume;
+    }
+
+    private CreateVolumeResponse createTrackedVolume(String name, Map<String, String> labels) {
+        containerRunVolumeAO.findOrCreate(name);
+        try {
+            CreateVolumeResponse volume = dockerClient.createVolumeCmd()
+                    .withName(name)
+                    .withLabels(labels)
+                    .exec();
+            containerRunVolumeAO.markCreated(name);
+            return volume;
+        } catch (RuntimeException e) {
+            containerRunVolumeAO.markCreationFailed(name);
+            throw e;
+        }
     }
 
 

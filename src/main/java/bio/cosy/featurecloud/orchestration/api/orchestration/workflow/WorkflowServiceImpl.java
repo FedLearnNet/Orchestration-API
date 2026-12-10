@@ -1,6 +1,6 @@
 package bio.cosy.featurecloud.orchestration.api.orchestration.workflow;
 
-import bio.cosy.featurecloud.orchestration.api.orchestration.container.ContainerLifecycleBO;
+import bio.cosy.featurecloud.orchestration.service.DockerCleanupService;
 import bio.cosy.featurecloud.orchestration.config.ContainerConfig;
 import bio.cosy.featurecloud.orchestration.docker.DockerVolumeType;
 import bio.cosy.featurecloud.orchestration.helper.ContainerNetworkEnv;
@@ -22,7 +22,7 @@ public class WorkflowServiceImpl implements WorkflowService {
     WorkflowNodeBO workflowNodeBO;
 
     @Inject
-    ContainerLifecycleBO containerLifecycleBO;
+    DockerCleanupService dockerCleanupService;
 
     @Inject
     HttpServerRequest request;
@@ -52,7 +52,7 @@ public class WorkflowServiceImpl implements WorkflowService {
 
     @Override
     public Response cleanupWorkflow(String containerId, boolean cleanup, boolean runInBackground) {
-        return cleanup(() -> containerLifecycleBO.stopContainer(containerId, cleanup), runInBackground);
+        return cleanup(() -> dockerCleanupService.cleanupContainer(containerId, cleanup), runInBackground);
     }
 
     @Override

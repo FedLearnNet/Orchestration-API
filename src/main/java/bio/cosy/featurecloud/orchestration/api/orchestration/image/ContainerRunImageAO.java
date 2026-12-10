@@ -2,6 +2,7 @@ package bio.cosy.featurecloud.orchestration.api.orchestration.image;
 
 import io.quarkus.hibernate.orm.panache.PanacheRepository;
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.persistence.LockModeType;
 import jakarta.transaction.Transactional;
 
 import java.util.Date;
@@ -11,28 +12,27 @@ import java.util.Optional;
 public class ContainerRunImageAO implements PanacheRepository<ContainerRunImageEntity> {
 
     @Transactional
-    public ContainerRunImageEntity create(String name, String registry, Boolean remoteImage) {
+    public ContainerRunImageEntity create(String name, String registry, Boolean localOnly) {
         ContainerRunImageEntity image = new ContainerRunImageEntity();
         image.setName(name);
         image.setRemoved(false);
         image.setRegistry(registry);
-        image.setRemoteImage(remoteImage);
+        image.setLocalOnly(localOnly);
         image.setLastChecked(new Date());
         persist(image);
         return image;
     }
 
     @Transactional
-    public ContainerRunImageEntity createError(String name, String registry, Boolean remoteImage, String error) {
+    public void createError(String name, String registry, Boolean localOnly, String error) {
         ContainerRunImageEntity image = new ContainerRunImageEntity();
         image.setName(name);
         image.setRemoved(true);
         image.setRegistry(registry);
-        image.setRemoteImage(remoteImage);
+        image.setLocalOnly(localOnly);
         image.setLastChecked(new Date());
         image.setError(error);
         persist(image);
-        return image;
     }
 
     @Transactional
@@ -41,23 +41,32 @@ public class ContainerRunImageAO implements PanacheRepository<ContainerRunImageE
     }
 
     @Transactional
-    public Optional<ContainerRunImageEntity> findAndUpdateLastCheckedByName(String name) {
-        return find("name", name).firstResultOptional().map(image -> {
-            image.setLastChecked(new Date());
-            image.setError(null);
-            image.setRemoved(false);
-            return image;
+    public Optional<ContainerRunImageEntity> findAndUpdateLastCheckedByName(String imageName, Boolean localOnly) {
+        Optional<ContainerRunImageEntity> image = findLockedByName(imageName);
+        image.ifPresent(existing -> {
+            existing.setLastChecked(new Date());
+            existing.setLocalOnly(localOnly);
+            existing.setError(null);
+            existing.setRemoved(false);
         });
+        return image;
     }
 
     @Transactional
     public void updateError(Long id, String error) {
-        ContainerRunImageEntity image = findById(id);
-        if (image != null) {
+        findByIdOptional(id, LockModeType.PESSIMISTIC_WRITE).ifPresent(image -> {
             image.setError(error);
             image.setRemoved(true);
             image.setLastChecked(new Date());
-            persist(image);
-        }
+        });
+    }
+
+    @Transactional
+    public void markRemoved(String name) {
+        findLockedByName(name).ifPresent(image -> image.setRemoved(true));
+    }
+
+    private Optional<ContainerRunImageEntity> findLockedByName(String name) {
+        return find("name", name).withLock(LockModeType.PESSIMISTIC_WRITE).firstResultOptional();
     }
 }

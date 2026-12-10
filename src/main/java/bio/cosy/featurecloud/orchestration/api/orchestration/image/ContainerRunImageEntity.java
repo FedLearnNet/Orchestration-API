@@ -23,8 +23,8 @@ public class ContainerRunImageEntity extends BaseEntity {
     @Column(name = "removed")
     private Boolean removed;
 
-    @Column(name = "remote_image")
-    private Boolean remoteImage;
+    @Column(name = "local_only")
+    private Boolean localOnly;
 
     @Column(name = "registry")
     private String registry;
@@ -32,9 +32,9 @@ public class ContainerRunImageEntity extends BaseEntity {
     @Column(name = "last_checked")
     private Date lastChecked;
 
-    @Column(name = "error")
+    @Column(name = "error", columnDefinition = "TEXT")
     private String error;
 
-    @OneToMany(mappedBy = "image", cascade = CascadeType.ALL)
+    @OneToMany(mappedBy = "image")
     private Set<ContainerRunEntity> containerRuns;
 }

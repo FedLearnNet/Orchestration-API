@@ -18,6 +18,8 @@ public abstract class BaseStartDTO {
 
     private List<String> environments = new ArrayList<>();
 
+    private Long executionAttemptId;
+
     public abstract String getContainerName();
 
     public void addEnvironment(String env) {

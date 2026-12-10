@@ -1,0 +1,117 @@
+package bio.cosy.featurecloud.orchestration.api.orchestration.container;
+
+import bio.cosy.featurecloud.orchestration.api.orchestration.OrchestrationEntityStatus;
+import bio.cosy.featurecloud.orchestration.service.DockerAppService;
+import bio.cosy.featurecloud.orchestration.service.DockerCleanupService;
+import bio.cosy.featurecloud.orchestration.service.DockerNetworkService;
+import com.github.dockerjava.api.command.InspectContainerResponse;
+import io.quarkus.logging.Log;
+import io.smallrye.mutiny.Uni;
+import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.inject.Inject;
+import org.eclipse.microprofile.context.ManagedExecutor;
+
+import java.util.*;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+@ApplicationScoped
+public class ContainerRunCleanupBO {
+
+    @Inject
+    ContainerRunAO containerRunAO;
+
+    @Inject
+    ContainerLifecycleBO containerLifecycleBO;
+
+    @Inject
+    DockerAppService dockerAppService;
+
+    @Inject
+    DockerCleanupService dockerCleanupService;
+
+    @Inject
+    DockerNetworkService dockerNetworkService;
+
+    @Inject
+    ManagedExecutor executor;
+
+    private final AtomicBoolean running = new AtomicBoolean();
+
+    public boolean cleanupClosedRunsInBackground(OpenRunsDTO openRuns) {
+        if (!running.compareAndSet(false, true)) {
+            Log.info("Run cleanup is already running, skipping this call");
+            return false;
+        }
+        Uni.createFrom().item(() -> {
+                    cleanupClosedRuns(openRuns);
+                    return true;
+                })
+                .runSubscriptionOn(executor)
+                .eventually(() -> running.set(false))
+                .subscribe().with(done -> Log.info("Run cleanup finished"),
+                        failure -> Log.errorf(failure, "Run cleanup failed: %s", failure.getMessage()));
+        return true;
+    }
+
+    private void cleanupClosedRuns(OpenRunsDTO openRuns) {
+        Set<String> openContainers = new HashSet<>(openRuns.getContainerIds());
+        Set<Long> openAttempts = openRuns.getExecutionAttemptIds() == null
+                ? Set.of() : new HashSet<>(openRuns.getExecutionAttemptIds());
+
+        List<ContainerRunEntity> runs = containerRunAO.findStarted();
+        Log.infof("Run cleanup: %d tracked runs, %d open containers, %d open attempts",
+                runs.size(), openContainers.size(), openAttempts.size());
+        for (ContainerRunEntity run : runs) {
+            try {
+                if (openContainers.contains(run.getContainerId()) || openAttempts.contains(run.getExecutionAttemptId())) {
+                    syncOpenRun(run);
+                } else {
+                    closeRun(run);
+                }
+            } catch (Exception e) {
+                Log.warnf(e, "Run cleanup failed for run %d (container %s): %s", run.getId(), run.getContainerId(), e.getMessage());
+            }
+        }
+        dockerNetworkService.removeOrphanedTrackedNetworks();
+    }
+
+    private void closeRun(ContainerRunEntity run) {
+        if (run.getStatus() == OrchestrationEntityStatus.INIT) {
+            if (run.getCreatedAt().before(new Date())) {
+                Log.infof("Aborting closed run %d (%s), its start was interrupted", run.getId(), run.getName());
+                containerLifecycleBO.abortStart(run.getId(), run.getName());
+            }
+            return;
+        }
+        Log.infof("Removing container %s of closed run %d", run.getContainerId(), run.getId());
+        dockerCleanupService.cleanupContainer(run.getContainerId(), true);
+    }
+
+    private void syncOpenRun(ContainerRunEntity run) {
+        if (run.getStatus() == OrchestrationEntityStatus.INIT) {
+            return;
+        }
+        String containerId = run.getContainerId();
+        Optional<InspectContainerResponse> container = dockerAppService.findInspected(containerId);
+        if (container.isEmpty()) {
+            Log.warnf("Container %s of open run %d is gone", containerId, run.getId());
+            containerLifecycleBO.markGone(containerId);
+            return;
+        }
+        InspectContainerResponse.ContainerState state = container.get().getState();
+        if (isAlive(state)) {
+            return;
+        }
+        if (run.getStatus() == OrchestrationEntityStatus.STARTED) {
+            Long exitCode = state == null ? null : state.getExitCodeLong();
+            Log.infof("Container %s of run %d exited with %s unobserved", containerId, run.getId(), exitCode);
+            containerLifecycleBO.finish(containerId, exitCode == null ? null : exitCode.intValue(), false);
+        }
+    }
+
+    private static boolean isAlive(InspectContainerResponse.ContainerState state) {
+        return state != null && (Boolean.TRUE.equals(state.getRunning())
+                || Boolean.TRUE.equals(state.getRestarting())
+                || Boolean.TRUE.equals(state.getPaused()));
+    }
+}

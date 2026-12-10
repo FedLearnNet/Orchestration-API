@@ -21,7 +21,7 @@ public class ContainerRunVolumeEntity extends BaseEntity {
 
     @Enumerated(EnumType.STRING)
     private OrchestrationEntityStatus status;
-    
+
     @Column(name = "name", nullable = false)
     private String name;
 

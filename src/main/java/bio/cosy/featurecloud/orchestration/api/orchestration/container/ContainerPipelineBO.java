@@ -1,5 +1,6 @@
 package bio.cosy.featurecloud.orchestration.api.orchestration.container;
 
+import bio.cosy.featurecloud.orchestration.api.orchestration.image.ContainerRunImageEntity;
 import bio.cosy.featurecloud.orchestration.config.PipelineConfig;
 import bio.cosy.featurecloud.orchestration.docker.ContainerNetworkAccess;
 import bio.cosy.featurecloud.orchestration.docker.LabelsHelper;
@@ -11,7 +12,6 @@ import io.quarkus.logging.Log;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.BadRequestException;
-import tools.jackson.databind.ObjectMapper;
 
 @ApplicationScoped
 public class ContainerPipelineBO {
@@ -29,6 +29,9 @@ public class ContainerPipelineBO {
     ContainerLifecycleBO containerLifecycleBO;
 
     @Inject
+    ContainerRunAO containerRunAO;
+
+    @Inject
     PipelineConfig config;
     
 
@@ -40,21 +43,29 @@ public class ContainerPipelineBO {
         containerLifecycleBO.removeLeftovers(
                 dockerAppService.findByLabels(LabelsHelper.createLabelsForPipeline(createDTO.getPipelineId())),
                 createDTO.getContainerName());
-        dockerPullService.loadPipelineImage(createDTO.getAppImage());
+        ContainerRunImageEntity image = dockerPullService.loadPipelineImage(createDTO.getAppImage());
 
-        CreateContainerResponse response = dockerAppService.createPipeline(createDTO, config.hostRemove());
+        ContainerRunEntity run = containerRunAO.create(createDTO.getContainerName(), ContainerRunType.PIPELINE,
+                image.getId(), createDTO.getExecutionAttemptId());
+        CreateContainerResponse response;
+        try {
+            response = dockerAppService.createPipeline(createDTO, config.hostRemove());
+            containerRunAO.setContainerId(run.getId(), response.getId());
 
-        // A remote build pulls and pushes images, a local one only reports back to the learning API on the host
-        if (createDTO.getRunMode() == PipelineRunMode.LOCAL_BUILD) {
-            dockerNetworkService.connectContainerToNetworks(response.getId(),
-                    new ContainerNetworkAccess(false, true, false));
-        } else {
-            dockerNetworkService.connectContainerToNetworks(response.getId(),
-                    new ContainerNetworkAccess(true, false, false));
+            if (createDTO.getRunMode() == PipelineRunMode.LOCAL_BUILD) {
+                dockerNetworkService.connectContainerToNetworks(response.getId(),
+                        new ContainerNetworkAccess(false, true, false));
+            } else {
+                dockerNetworkService.connectContainerToNetworks(response.getId(),
+                        new ContainerNetworkAccess(true, false, false));
+            }
+
+            dockerAppService.startContainer(response.getId());
+        } catch (RuntimeException e) {
+            containerLifecycleBO.abortStart(run.getId(), createDTO.getContainerName());
+            throw e;
         }
-
-        containerLifecycleBO.track(response.getId());
-        dockerAppService.startContainer(response.getId());
+        containerLifecycleBO.markStarted(run.getId(), response.getId(), false);
         Log.infof("Container started successfully with ID: %s", response.getId());
         return response;
     }

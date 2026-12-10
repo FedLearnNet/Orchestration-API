@@ -1,5 +1,7 @@
 package bio.cosy.featurecloud.orchestration.api.orchestration.container;
 
+import bio.cosy.featurecloud.orchestration.service.DockerCleanupService;
+import bio.cosy.featurecloud.orchestration.api.orchestration.image.ContainerRunImageEntity;
 import bio.cosy.featurecloud.orchestration.docker.ContainerNetworkAccess;
 import bio.cosy.featurecloud.orchestration.docker.LabelsHelper;
 import bio.cosy.featurecloud.orchestration.service.DockerAppService;
@@ -32,6 +34,9 @@ public class ContainerAppBO {
     ContainerLifecycleBO containerLifecycleBO;
 
     @Inject
+    DockerCleanupService dockerCleanupService;
+
+    @Inject
     ManagedExecutor executor;
 
     public CreateContainerResponse startContainer(StartAppDTO createDTO) {
@@ -43,12 +48,20 @@ public class ContainerAppBO {
         containerLifecycleBO.removeLeftovers(
                 dockerAppService.findByLabels(LabelsHelper.createGroupLabels(createDTO.getIdentifier(), createDTO.getGroupId())),
                 createDTO.getContainerName());
-        dockerPullService.loadApplicationImage(createDTO.getAppImage());
+        ContainerRunImageEntity image = dockerPullService.loadApplicationImage(createDTO.getAppImage());
 
-        ContainerRunEntity run = containerRunAO.create(createDTO);
-        CreateContainerResponse response = dockerAppService.startApplication(createDTO);
-        dockerNetworkService.connectContainerToNetworks(response.getId(), access);
-        containerLifecycleBO.markStarted(run.getId(), response.getId());
+        ContainerRunEntity run = containerRunAO.create(createDTO.getContainerName(), ContainerRunType.APP,
+                image.getId(), createDTO.getExecutionAttemptId());
+        CreateContainerResponse response;
+        try {
+            response = dockerAppService.startApplication(createDTO);
+            containerRunAO.setContainerId(run.getId(), response.getId());
+            dockerNetworkService.connectContainerToNetworks(response.getId(), access);
+        } catch (RuntimeException e) {
+            containerLifecycleBO.abortStart(run.getId(), createDTO.getContainerName());
+            throw e;
+        }
+        containerLifecycleBO.markStarted(run.getId(), response.getId(), true);
 
         Log.infof("Container started successfully with ID: %s", response.getId());
         return response;
@@ -57,7 +70,7 @@ public class ContainerAppBO {
     public void stopContainers(List<String> containerIds, boolean removeVolumes) {
         executor.execute(() -> containerIds.forEach(containerId -> {
             try {
-                containerLifecycleBO.stopContainer(containerId, removeVolumes);
+                dockerCleanupService.cleanupContainer(containerId, removeVolumes);
             } catch (Exception e) {
                 Log.errorf("Failed to stop container %s: %s", containerId, e.getMessage());
             }

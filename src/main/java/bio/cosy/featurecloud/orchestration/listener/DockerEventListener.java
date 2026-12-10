@@ -1,16 +1,14 @@
 package bio.cosy.featurecloud.orchestration.listener;
 
+import bio.cosy.featurecloud.orchestration.api.orchestration.container.ContainerLifecycleBO;
 import bio.cosy.featurecloud.orchestration.docker.DockerLabels;
 import bio.cosy.featurecloud.orchestration.docker.LabelsHelper;
-import bio.cosy.featurecloud.orchestration.events.ContainerDiedEvent;
-import bio.cosy.featurecloud.orchestration.events.DockerEvents;
 import com.github.dockerjava.api.DockerClient;
 import com.github.dockerjava.api.async.ResultCallback;
 import com.github.dockerjava.api.model.Event;
 import com.github.dockerjava.api.model.EventType;
 import io.quarkus.logging.Log;
 import io.smallrye.mutiny.Multi;
-import io.vertx.core.eventbus.EventBus;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import org.apache.commons.lang3.StringUtils;
@@ -28,7 +26,7 @@ public class DockerEventListener {
     DockerClient dockerClient;
 
     @Inject
-    EventBus bus;
+    ContainerLifecycleBO containerLifecycleBO;
 
     public Multi<Event> events() {
         return Multi.createFrom().emitter(emitter -> {
@@ -89,14 +87,18 @@ public class DockerEventListener {
         if (StringUtils.isEmpty(id)) {
             return;
         }
-        if ("destroy".equals(event.getAction()) || "destroy".equals(event.getStatus())) {
-            bus.send(DockerEvents.CONTAINER_DESTROYED, id);
-            return;
+        try {
+            if ("destroy".equals(event.getAction()) || "destroy".equals(event.getStatus())) {
+                containerLifecycleBO.markGone(id);
+                return;
+            }
+            Map<String, String> attributes = event.getActor().getAttributes() == null
+                    ? Map.of() : event.getActor().getAttributes();
+            containerLifecycleBO.finish(id, exitCodeOf(attributes),
+                    PIPELINE_VERSION.equals(attributes.get(DockerLabels.FEATURE_CLOUD_PIPELINE_VERSION.toString())));
+        } catch (Exception e) {
+            Log.errorf(e, "Handling Docker event %s of container %s failed", event.getAction(), id);
         }
-        Map<String, String> attributes = event.getActor().getAttributes() == null
-                ? Map.of() : event.getActor().getAttributes();
-        bus.send(DockerEvents.CONTAINER_DIED, new ContainerDiedEvent(id, exitCodeOf(attributes),
-                PIPELINE_VERSION.equals(attributes.get(DockerLabels.FEATURE_CLOUD_PIPELINE_VERSION.toString()))));
     }
 
     private static Integer exitCodeOf(Map<String, String> attributes) {

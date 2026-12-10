@@ -18,7 +18,7 @@ public class ContainerImageBO {
     ContainerRunImageAO containerRunImageAO;
 
     public ContainerRunImageEntity savePulled(String imageName, String registry, boolean local) {
-        Optional<ContainerRunImageEntity> existing = containerRunImageAO.findAndUpdateLastCheckedByName(imageName);
+        Optional<ContainerRunImageEntity> existing = containerRunImageAO.findAndUpdateLastCheckedByName(imageName, local);
         if (existing.isPresent()) {
             Log.infof("Image %s already exists in DB, skipping creation", imageName);
             return existing.get();

@@ -2,6 +2,7 @@ package bio.cosy.featurecloud.orchestration.service;
 
 import bio.cosy.featurecloud.orchestration.api.orchestration.RegistryImagesDTO;
 import bio.cosy.featurecloud.orchestration.api.orchestration.RegistryRepositoryDTO;
+import bio.cosy.featurecloud.orchestration.api.orchestration.image.ContainerImageBO;
 import bio.cosy.featurecloud.orchestration.config.PipelineConfig;
 import bio.cosy.featurecloud.orchestration.docker.client.NamedDockerClient;
 import bio.cosy.featurecloud.orchestration.docker.client.config.DockerRuntimeConfig;
@@ -38,7 +39,7 @@ public class DockerRegistryService {
     DockerRuntimeConfig dockerRuntimeConfig;
 
     @Inject
-    DockerPullService dockerPullService;
+    ContainerImageBO containerImageBO;
 
     @Inject
     PipelineConfig pipelineConfig;
@@ -77,7 +78,7 @@ public class DockerRegistryService {
         if (imageName == null || imageName.isBlank()) {
             throw new BadRequestException("Image name must not be blank");
         }
-        if (!dockerPullService.isRegistryOf(imageName, "private")) {
+        if (!containerImageBO.isRegistryOf(imageName, "private")) {
             Log.errorf("Docker image %s is not from an allowed registry", imageName);
             throw new ForbiddenException("Docker image registry not allowed: " + imageName);
         }
