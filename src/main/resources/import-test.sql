@@ -1,8 +1,14 @@
+INSERT INTO container_run_images
+(id, name, removed, local_only, registry, last_checked, created_at, updated_at)
+VALUES (1, 'nginx:latest', false, false, 'private', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+       (2, 'redis:6.2', false, false, 'private', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+       (3, 'postgres:13', false, false, 'private', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+
 INSERT INTO container_runs
-(id, app_id, app_image, workflow_id, container_name, container_id, status, created_at, updated_at)
-VALUES (1, 1, 'nginx:latest', 10, 'nginx-run-001', 'container-abc123', 'RUNNING', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
-       (2, 2, 'redis:6.2', 20, 'redis-run-002', 'container-def456', 'FAILED', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
-       (3, 3, 'postgres:13', 30, 'postgres-run-003', 'container-ghi789', 'COMPLETED', CURRENT_TIMESTAMP,
+(id, name, type, image_id, container_id, status, removed, created_at, updated_at)
+VALUES (1, 'nginx-run-001', 'APP', 1, 'container-abc123', 'STARTED', false, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+       (2, 'redis-run-002', 'WORKFLOW_NODE', 2, 'container-def456', 'FAILED', true, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP),
+       (3, 'postgres-run-003', 'PIPELINE', 3, 'container-ghi789', 'COMPLETED', true, CURRENT_TIMESTAMP,
         CURRENT_TIMESTAMP);
 
 INSERT INTO container_logs
@@ -25,6 +31,8 @@ VALUES
     ('Container finished with warnings',          3, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
 
 
+ALTER TABLE container_run_images
+    ALTER COLUMN id RESTART WITH 6;
 ALTER TABLE container_runs
     ALTER COLUMN id RESTART WITH 6;
 ALTER TABLE container_logs

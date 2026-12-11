@@ -1,29 +1,50 @@
 package bio.cosy.featurecloud.orchestration.api.orchestration.container;
 
+import bio.cosy.featurecloud.orchestration.api.orchestration.OrchestrationEntityStatus;
 import bio.cosy.featurecloud.orchestration.base.BaseDTO;
+import io.quarkus.hibernate.orm.panache.common.ProjectedFieldName;
 import io.quarkus.runtime.annotations.RegisterForReflection;
-import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 import lombok.NoArgsConstructor;
 
+import java.util.Date;
+
 @EqualsAndHashCode(callSuper = true)
 @Data
 @RegisterForReflection
-@AllArgsConstructor
 @NoArgsConstructor
 public class ContainerRunDTO extends BaseDTO {
-    private Long appId;
+
+    private Long executionAttemptId;
 
     private String appImage;
-
-    private Long workflowId;
 
     private String containerName;
 
     private String containerId;
 
-    private ContainerRunStatus status;
+    private OrchestrationEntityStatus status;
 
     private Integer exitCode;
+
+    private Boolean removed;
+
+    public ContainerRunDTO(Long id, Date createdAt, Date updatedAt, Long version,
+                           Long executionAttemptId,
+                           @ProjectedFieldName("image.name") String appImage,
+                           @ProjectedFieldName("name") String containerName,
+                           String containerId,
+                           OrchestrationEntityStatus status,
+                           Integer exitCode,
+                           Boolean removed) {
+        super(id, createdAt, updatedAt, version);
+        this.executionAttemptId = executionAttemptId;
+        this.appImage = appImage;
+        this.containerName = containerName;
+        this.containerId = containerId;
+        this.status = status;
+        this.exitCode = exitCode;
+        this.removed = removed;
+    }
 }

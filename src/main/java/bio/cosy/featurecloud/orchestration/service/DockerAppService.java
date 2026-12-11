@@ -10,6 +10,7 @@ import bio.cosy.featurecloud.orchestration.docker.LabelsHelper;
 import com.github.dockerjava.api.DockerClient;
 import com.github.dockerjava.api.async.ResultCallback;
 import com.github.dockerjava.api.command.CreateContainerResponse;
+import com.github.dockerjava.api.command.InspectContainerResponse;
 import com.github.dockerjava.api.command.PullImageResultCallback;
 import com.github.dockerjava.api.exception.ConflictException;
 import com.github.dockerjava.api.model.*;
@@ -20,18 +21,16 @@ import jakarta.inject.Inject;
 import jakarta.ws.rs.NotFoundException;
 import org.apache.commons.lang3.StringUtils;
 
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Map;
-import java.util.Optional;
+import java.util.*;
 
-import static bio.cosy.featurecloud.orchestration.service.DockerVolumeService.VOLUME_PATH;
+import static bio.cosy.featurecloud.orchestration.service.DockerVolumeService.volumeMount;
 
 @ApplicationScoped
 public class DockerAppService {
 
     private static final int REMOVAL_WAIT_SECONDS = 30;
     private static final String DOCKER_SOCKET = "/var/run/docker.sock";
+    private static final String APP_ID_ENV = "APP_ID=";
 
     @Inject
     DockerClient dockerClient;
@@ -109,169 +108,55 @@ public class DockerAppService {
         }
     }
 
-    public List<Container> showRunning() {
-        Log.info("Listing all running containers");
-        List<Container> containers = dockerClient.listContainersCmd()
-                .withLabelFilter(LabelsHelper.createLabels()).withShowAll(true).exec();
-        Log.infof("Found %d containers (including stopped ones)", containers.size());
-        return containers;
+    public List<Container> listOwned() {
+        return listByLabels(LabelsHelper.createLabels());
     }
 
-    public List<Container> showFeatureCloudContainers() {
-        Log.info("Listing all FeatureCloud containers");
-        Map<String, String> labels = LabelsHelper.createLabels();
+    public List<Container> listByLabels(Map<String, String> labels) {
         List<Container> containers = dockerClient.listContainersCmd()
                 .withLabelFilter(labels)
                 .withShowAll(true)
                 .exec();
-        Log.infof("Found %d FeatureCloud containers", containers.size());
+        Log.debugf("Found %d containers for labels=%s", containers.size(), labels);
         return containers;
     }
 
-    public Container getById(String id) {
-        Log.infof("Looking for container with ID: %s", id);
-        return Optional.ofNullable(dockerClient.listContainersCmd().withIdFilter(List.of(id)).withShowAll(true).exec())
-                .filter(containers -> !containers.isEmpty())
-                .map(List::getFirst)
-                .map(container -> {
-                    Log.infof("Found container: %s", id);
-                    return container;
-                })
-                .orElseThrow(() -> {
-                    Log.warnf("Container not found with ID: %s", id);
-                    return new NotFoundException("Container with ID " + id + " not found");
-                });
+    public Optional<Container> findByLabels(Map<String, String> labels) {
+        return listByLabels(labels).stream().findFirst();
     }
 
-    public List<Container> getByStepLabel(String step) {
-        Map<String, String> serviceLabels = LabelsHelper.createLabelsForStepSearch(step);
-        Log.infof("Finding containers: labels=%s", serviceLabels);
+    public Optional<Container> findOwnedByName(String name) {
         return dockerClient.listContainersCmd()
-                .withLabelFilter(serviceLabels)
-                .withShowAll(true)
-                .exec();
-    }
-
-    public List<Container> getWorkflowContainers(Long workflowId) {
-        Log.infof("Searching for containers in workflow %d", workflowId);
-        Map<String, String> serviceLabels = LabelsHelper.createLabelsWorkflow(workflowId);
-        Log.infof("Finding containers: labels=%s", serviceLabels);
-        List<Container> containers = dockerClient.listContainersCmd()
-                .withLabelFilter(serviceLabels)
-                .withShowAll(true)
-                .exec();
-        if (containers != null && !containers.isEmpty()) {
-            Log.infof("Found %d containers for workflow %d", containers.size(), workflowId);
-            return containers;
-        } else {
-            Log.infof("No container found for workflow %d", workflowId);
-            return List.of();
-        }
-    }
-
-    public List<Container> getWorkflowNodeContainers(Long workflowNodeId) {
-        Log.infof("Searching for containers in workflow node %d", workflowNodeId);
-        Map<String, String> serviceLabels = LabelsHelper.createLabelsForWorkflowNode(workflowNodeId);
-        Log.infof("Finding containers: labels=%s", serviceLabels);
-        List<Container> containers = dockerClient.listContainersCmd()
-                .withLabelFilter(serviceLabels)
-                .withShowAll(true)
-                .exec();
-        if (containers != null && !containers.isEmpty()) {
-            Log.infof("Found %d containers for workflow node %d", containers.size(), workflowNodeId);
-            return containers;
-        } else {
-            Log.infof("No container found for workflow node %d", workflowNodeId);
-            return List.of();
-        }
-    }
-
-    public Optional<Container> getCurrentContainer(Long id, Long group) {
-        Log.infof("Searching for current container in group %d at id %d", group, id);
-        Map<String, String> serviceLabels = LabelsHelper.createGroupLabels(id, group);
-        Log.infof("Finding containers: labels=%s", serviceLabels);
-
-        List<Container> containers = dockerClient.listContainersCmd()
-                .withLabelFilter(serviceLabels)
-                .withShowAll(true)
-                .exec();
-
-        if (containers != null && !containers.isEmpty()) {
-            Log.infof("Found current container %s for group %d",
-                    containers.getFirst().getId(), group);
-            return Optional.of(containers.getFirst());
-        } else {
-            Log.infof("No container found for id %d group %d", id, group);
-            return Optional.empty();
-        }
-    }
-
-    public Optional<Container> getCurrentWorkflowNode(Long workflowId, Long workflowNodeId) {
-        Log.infof("Searching for current workflow node %d in workflow %d", workflowNodeId, workflowId);
-        Map<String, String> serviceLabels = LabelsHelper.createLabelsForWorkflowNode(workflowId, workflowNodeId);
-        Log.infof("Finding containers: labels=%s", serviceLabels);
-
-        List<Container> containers = dockerClient.listContainersCmd()
-                .withLabelFilter(serviceLabels)
-                .withShowAll(true)
-                .exec();
-
-        if (containers != null && !containers.isEmpty()) {
-            Log.infof("Found current container %s for workflow %d node %d",
-                    containers.getFirst().getId(), workflowId, workflowNodeId);
-            return Optional.of(containers.getFirst());
-        } else {
-            Log.infof("No container found for workflow %d node %d", workflowId, workflowNodeId);
-            return Optional.empty();
-        }
-    }
-
-    public Optional<Container> getCurrentPipelineContainer(Long pipelineId) {
-        Log.infof("Searching for current container in pipeline %d", pipelineId);
-        Map<String, String> serviceLabels = LabelsHelper.createLabelsForPipeline(pipelineId);
-        Log.infof("Finding containers: labels=%s", serviceLabels);
-
-        List<Container> containers = dockerClient.listContainersCmd()
-                .withLabelFilter(serviceLabels)
-                .withShowAll(true)
-                .exec();
-
-        if (containers != null && !containers.isEmpty()) {
-            Log.infof("Found current container %s for pipeline %d",
-                    containers.getFirst().getId(), pipelineId);
-            return Optional.of(containers.getFirst());
-        } else {
-            Log.infof("No container found for pipeline %d", pipelineId);
-            return Optional.empty();
-        }
-    }
-
-
-    public Optional<Container> getByName(String name) {
-        Log.infof("Searching for current container for name %s", name);
-
-        List<Container> containers = dockerClient.listContainersCmd()
                 .withNameFilter(List.of(name))
                 .withLabelFilter(LabelsHelper.createLabels())
                 .withShowAll(true)
-                .exec();
+                .exec()
+                .stream()
+                .filter(container -> container.getNames() != null
+                        && Arrays.asList(container.getNames()).contains("/" + name))
+                .findFirst();
+    }
 
-        if (containers != null && !containers.isEmpty()) {
-            Log.infof("Found current container %s for name %s",
-                    containers.getFirst().getId(), name);
-            return Optional.of(containers.getFirst());
-        } else {
-            Log.infof("No container found for name %s", name);
+    public Optional<InspectContainerResponse> findInspected(String containerId) {
+        try {
+            return Optional.of(dockerClient.inspectContainerCmd(containerId).exec());
+        } catch (com.github.dockerjava.api.exception.NotFoundException e) {
             return Optional.empty();
         }
     }
 
-    public CreateContainerResponse startApplication(
-            StartWorkflowNodeDTO dto,
-            String inputVolumeName,
-            String outputVolumeName,
-            boolean autokill) {
-        return startApplication(dto, inputVolumeName, outputVolumeName, autokill, null);
+    public Container getById(String id) {
+        return dockerClient.listContainersCmd()
+                .withIdFilter(List.of(id))
+                .withShowAll(true)
+                .exec()
+                .stream()
+                .findFirst()
+                .orElseThrow(() -> new NotFoundException("Container with ID " + id + " not found"));
+    }
+
+    public CreateContainerResponse startApplication(StartWorkflowNodeDTO dto, String inputVolumeName, String outputVolumeName) {
+        return startApplication(dto, inputVolumeName, outputVolumeName, null);
     }
 
     /**
@@ -283,66 +168,23 @@ public class DockerAppService {
      *                        DockerNetworkService#createDedicatedNetworkForPublishedPort for how this
      *                        network must be created (before this call) and why.
      */
-    public CreateContainerResponse startApplication(
-            StartWorkflowNodeDTO dto,
-            String inputVolumeName,
-            String outputVolumeName,
-            boolean autokill,
-            String attachNetworkId) {
-
-        Log.infof("Creating container for node %d in workflow %d",
-                dto.getWorkflowNodeId(), dto.getWorkflowId());
+    public CreateContainerResponse startApplication(StartWorkflowNodeDTO dto, String inputVolumeName, String outputVolumeName,
+                                                    String attachNetworkId) {
+        Log.infof("Creating container for node %d in workflow %d", dto.getWorkflowNodeId(), dto.getWorkflowId());
 
         List<Mount> mounts = new ArrayList<>();
-
         if (StringUtils.isNotBlank(inputVolumeName)) {
-            Log.infof("Mounting input volume: %s to path %s",
-                    inputVolumeName, VOLUME_PATH.get(DockerVolumeType.INPUT));
-            mounts.add(new Mount()
-                    .withType(MountType.VOLUME)
-                    .withSource(inputVolumeName)
-                    .withTarget(VOLUME_PATH.get(DockerVolumeType.INPUT)));
+            mounts.add(volumeMount(inputVolumeName, DockerVolumeType.INPUT));
         }
-
         if (StringUtils.isNotBlank(outputVolumeName)) {
-            Log.infof("Mounting output volume: %s to path %s",
-                    outputVolumeName, VOLUME_PATH.get(DockerVolumeType.OUTPUT));
-            mounts.add(new Mount()
-                    .withType(MountType.VOLUME)
-                    .withSource(outputVolumeName)
-                    .withTarget(VOLUME_PATH.get(DockerVolumeType.OUTPUT)));
+            mounts.add(volumeMount(outputVolumeName, DockerVolumeType.OUTPUT));
         }
-
-        if (StringUtils.isNotBlank(dto.getCertsVolumeName())) {
-            Log.infof("Mounting certs volume: %s to path %s",
-                    dto.getCertsVolumeName(), VOLUME_PATH.get(DockerVolumeType.CERTS));
-            mounts.add(new Mount()
-                    .withType(MountType.VOLUME)
-                    .withSource(dto.getCertsVolumeName())
-                    .withTarget(VOLUME_PATH.get(DockerVolumeType.CERTS))
-                    .withReadOnly(true));
-        }
-
-        HostConfig hostConfig = HostConfig.newHostConfig()
+        // without "none" docker attaches the default bridge with internet access; dedicated networks follow later -
+        // unless attachNetworkId is set, in which case that network IS the dedicated one, created ahead of time so a
+        // published port survives container start (see DockerNetworkService#createDedicatedNetworkForPublishedPort)
+        HostConfig hostConfig = limitedHostConfig(dto.getNeedsHostAccess())
                 .withMounts(mounts)
                 .withNetworkMode(attachNetworkId != null ? attachNetworkId : "none");
-        // If we don't set networkMode to none docker auto attaches the
-        // default bridge (with internet access etc)
-        // We add a custom dedicated network later anyways - unless attachNetworkId is set, in which
-        // case that network IS the dedicated one, created ahead of time so a published port survives
-        // container start (see DockerNetworkService#createDedicatedNetworkForPublishedPort)
-
-        if (Boolean.TRUE.equals(dto.getNeedsHostAccess())) {
-            hostConfig.withExtraHosts("host.docker.internal:host-gateway");
-        }
-
-        containerConfig.memory().limit().ifPresent(hostConfig::withMemory);
-        containerConfig.memory().swap().ifPresent(hostConfig::withMemorySwap);
-        containerConfig.cpu().shares().ifPresent(hostConfig::withCpuShares);
-        if (autokill) {
-            containerConfig.enable().autokill().ifPresent(hostConfig::withAutoRemove);
-        }
-        containerConfig.enable().oomkillDisable().ifPresent(hostConfig::withOomKillDisable);
 
         // Port publishing happens at the Docker host/netfilter level and applies regardless of
         // which bridge network the container ends up attached to later (connectContainerToNetworks
@@ -365,128 +207,43 @@ public class DockerAppService {
 
         Map<String, String> labels = LabelsHelper.createLabelsForWorkflowNode(dto.getWorkflowId(), dto.getWorkflowNodeId());
         dto.getEnvironments().stream()
-                .filter(env -> env.startsWith("APP_ID"))
-                .findFirst().ifPresent(env -> {
-                    if (env.startsWith("APP_ID=")) {
-                        String stepType = env.substring("APP_ID=".length());
-                        labels.put(DockerLabels.FEATURE_CLOUD_WORKFLOW_STEP.toString(), stepType);
-                    }
-                });
-        Log.infof("Creating container with ownership labels=%s", labels);
+                .filter(env -> env.startsWith(APP_ID_ENV))
+                .findFirst()
+                .ifPresent(env -> labels.put(DockerLabels.FEATURE_CLOUD_WORKFLOW_STEP.toString(), env.substring(APP_ID_ENV.length())));
 
-        try {
-            Log.infof("Creating container with image: %s, name: %s", dto.getAppImage(), dto.getContainerName());
-            var createCmd = dockerClient
-                    .createContainerCmd(dto.getAppImage())
-                    .withLabels(labels)
-                    .withName(dto.getContainerName())
-                    .withEnv(dto.getEnvironments())
-                    // .withEntrypoint("tail", "-f", "/dev/null")
-                    .withHostConfig(hostConfig);
-            if (exposedPort != null) {
-                createCmd = createCmd.withExposedPorts(exposedPort);
-            }
-            CreateContainerResponse container = createCmd.exec();
-            String containerId = container.getId();
-            Log.infof("Starting container with ID: %s", containerId);
-            dockerClient.startContainerCmd(containerId).exec();
-
-
-            Log.infof("Container %s successfully started and running", containerId);
-            return container;
-        } catch (Exception e) {
-            Log.errorf("Failed to create or start container: %s", e.getMessage());
-            throw e;
-        }
+        return createAndStart(dto.getAppImage(), dto.getContainerName(), labels, dto.getEnvironments(), hostConfig, exposedPort);
     }
 
-    public CreateContainerResponse startApplication(
-            StartAppDTO dto) {
+    public CreateContainerResponse startApplication(StartAppDTO dto) {
+        Log.infof("Creating container for group %d in id %d", dto.getGroupId(), dto.getIdentifier());
 
-        Log.infof("Creating container for group %d in id %d",
-                dto.getGroupId(), dto.getIdentifier());
-
-        HostConfig hostConfig = HostConfig.newHostConfig();
-        if (Boolean.TRUE.equals(dto.getNeedsHostAccess())) {
-            hostConfig.withExtraHosts("host.docker.internal:host-gateway");
-        }
-        containerConfig.memory().limit().ifPresent(hostConfig::withMemory);
-        containerConfig.memory().swap().ifPresent(hostConfig::withMemorySwap);
-        containerConfig.cpu().shares().ifPresent(hostConfig::withCpuShares);
+        HostConfig hostConfig = limitedHostConfig(dto.getNeedsHostAccess());
         containerConfig.enable().autokill().ifPresent(hostConfig::withAutoRemove);
-        containerConfig.enable().oomkillDisable().ifPresent(hostConfig::withOomKillDisable);
 
         Map<String, String> labels = LabelsHelper.createGroupLabels(dto.getIdentifier(), dto.getGroupId());
-        Log.infof("Creating container with ownership labels=%s", labels);
-
-        try {
-            Log.infof("Creating container with image: %s, name: %s", dto.getAppImage(), dto.getContainerName());
-            CreateContainerResponse container = dockerClient
-                    .createContainerCmd(dto.getAppImage())
-                    .withLabels(labels)
-                    .withName(dto.getContainerName())
-                    .withEnv(dto.getEnvironments())
-                    // .withEntrypoint("tail", "-f", "/dev/null")
-                    .withHostConfig(hostConfig)
-                    .exec();
-            String containerId = container.getId();
-            Log.infof("Starting container with ID: %s", containerId);
-            dockerClient.startContainerCmd(containerId).exec();
-
-
-            Log.infof("Container %s successfully started and running", containerId);
-            return container;
-        } catch (Exception e) {
-            Log.errorf("Failed to create or start container: %s", e.getMessage());
-            throw e;
-        }
+        return createAndStart(dto.getAppImage(), dto.getContainerName(), labels, dto.getEnvironments(), hostConfig);
     }
 
+    public CreateContainerResponse createPipeline(StartPipelineDTO dto, Boolean hostRemove) {
+        Log.infof("Creating container for pipeline %d", dto.getPipelineId());
 
-    public CreateContainerResponse createPipeline(
-            StartPipelineDTO dto, Boolean hostRemove) {
-
-        Log.infof("Creating container for pipeline %d",
-                dto.getPipelineId());
-
-        List<Mount> mounts = new ArrayList<>();
-
-        Log.infof("Mounting docker socket volume: %s");
-        mounts.add(new Mount()
-                .withType(MountType.BIND)  // Changed from VOLUME to BIND
-                .withSource("/var/run/docker.sock")
-                .withTarget("/var/run/docker.sock"));
-
-
-        HostConfig hostConfig = HostConfig.newHostConfig()
-                .withMounts(mounts);
-
-        containerConfig.memory().limit().ifPresent(hostConfig::withMemory);
-        containerConfig.memory().swap().ifPresent(hostConfig::withMemorySwap);
-        containerConfig.cpu().shares().ifPresent(hostConfig::withCpuShares);
-        hostConfig.withAutoRemove(hostRemove == null || hostRemove);
-        containerConfig.enable().oomkillDisable().ifPresent(hostConfig::withOomKillDisable);
+        HostConfig hostConfig = limitedHostConfig(false)
+                .withMounts(List.of(new Mount()
+                        .withType(MountType.BIND)
+                        .withSource(DOCKER_SOCKET)
+                        .withTarget(DOCKER_SOCKET)))
+                .withAutoRemove(hostRemove == null || hostRemove);
 
         Map<String, String> labels = LabelsHelper.createLabelsForPipeline(dto.getPipelineId());
-        Log.infof("Creating container with ownership labels=%s", labels);
-
-        try {
-            Log.infof("Creating container with image: %s, name: %s", dto.getAppImage(), dto.getContainerName());
-            CreateContainerResponse container = dockerClient
-                    .createContainerCmd(dto.getAppImage())
-                    .withLabels(labels)
-                    .withUser("0:0")
-                    .withName(dto.getContainerName())
-                    .withEnv(dto.getEnvironments())
-                    .withHostConfig(hostConfig)
-                    .exec();
-            return container;
-        } catch (Exception e) {
-            Log.errorf("Failed to create container: %s", e.getMessage());
-            throw e;
-        }
+        Log.infof("Creating container image=%s name=%s labels=%s", dto.getAppImage(), dto.getContainerName(), labels);
+        return dockerClient.createContainerCmd(dto.getAppImage())
+                .withLabels(labels)
+                .withUser("0:0")
+                .withName(dto.getContainerName())
+                .withEnv(dto.getEnvironments())
+                .withHostConfig(hostConfig)
+                .exec();
     }
-
 
     public String startFlnet(String image, String directory, Map<String, String> labels, List<String> command) {
         HostConfig hostConfig = HostConfig.newHostConfig()
@@ -502,14 +259,45 @@ public class DockerAppService {
         return containerId;
     }
 
-    public Optional<Container> getByLabels(Map<String, String> labels) {
-        return dockerClient.listContainersCmd().withLabelFilter(labels).withShowAll(true).exec().stream().findFirst();
-    }
-
     public void startContainer(String containerId) {
         Log.infof("Starting container with ID: %s", containerId);
         dockerClient.startContainerCmd(containerId).exec();
         Log.infof("Container %s successfully started and running", containerId);
+    }
+
+    // limits from container.memory, container.cpu and container.enable
+    private HostConfig limitedHostConfig(Boolean needsHostAccess) {
+        HostConfig hostConfig = HostConfig.newHostConfig();
+        if (Boolean.TRUE.equals(needsHostAccess)) {
+            hostConfig.withExtraHosts("host.docker.internal:host-gateway");
+        }
+        containerConfig.memory().limit().ifPresent(hostConfig::withMemory);
+        containerConfig.memory().swap().ifPresent(hostConfig::withMemorySwap);
+        containerConfig.cpu().shares().ifPresent(hostConfig::withCpuShares);
+        containerConfig.enable().oomkillDisable().ifPresent(hostConfig::withOomKillDisable);
+        return hostConfig;
+    }
+
+    private CreateContainerResponse createAndStart(String image, String name, Map<String, String> labels,
+                                                   List<String> environments, HostConfig hostConfig) {
+        return createAndStart(image, name, labels, environments, hostConfig, null);
+    }
+
+    private CreateContainerResponse createAndStart(String image, String name, Map<String, String> labels,
+                                                   List<String> environments, HostConfig hostConfig,
+                                                   ExposedPort exposedPort) {
+        Log.infof("Creating container image=%s name=%s labels=%s", image, name, labels);
+        var createCmd = dockerClient.createContainerCmd(image)
+                .withLabels(labels)
+                .withName(name)
+                .withEnv(environments)
+                .withHostConfig(hostConfig);
+        if (exposedPort != null) {
+            createCmd = createCmd.withExposedPorts(exposedPort);
+        }
+        CreateContainerResponse container = createCmd.exec();
+        startContainer(container.getId());
+        return container;
     }
 
     public Multi<String> getLogById(String id) {
@@ -547,15 +335,5 @@ public class DockerAppService {
                 emitter.fail(e);
             }
         });
-    }
-
-    public Boolean isRunning(String containerId) {
-        try {
-            Container container = getById(containerId);
-            return container.getState().equalsIgnoreCase("running");
-        } catch (NotFoundException e) {
-            Log.warnf("Container with ID %s not found", containerId);
-            return false;
-        }
     }
 }

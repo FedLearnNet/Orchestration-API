@@ -1,11 +1,11 @@
 package bio.cosy.featurecloud.orchestration.service;
 
+import bio.cosy.featurecloud.orchestration.api.orchestration.image.ContainerImageBO;
+import bio.cosy.featurecloud.orchestration.api.orchestration.image.ContainerRunImageEntity;
 import bio.cosy.featurecloud.orchestration.config.ContainerConfig;
 import bio.cosy.featurecloud.orchestration.config.PipelineConfig;
 import bio.cosy.featurecloud.orchestration.config.UpdaterConfig;
 import bio.cosy.featurecloud.orchestration.docker.client.NamedDockerClient;
-import bio.cosy.featurecloud.orchestration.docker.client.config.DockerClientRuntimeConfig;
-import bio.cosy.featurecloud.orchestration.docker.client.config.DockerRuntimeConfig;
 import com.github.dockerjava.api.DockerClient;
 import com.github.dockerjava.api.command.PullImageResultCallback;
 import com.github.dockerjava.api.exception.NotFoundException;
@@ -21,6 +21,7 @@ import java.util.concurrent.TimeoutException;
 
 @ApplicationScoped
 public class DockerPullService {
+
     @Inject
     @NamedDockerClient("private")
     DockerClient dockerClientPrivate;
@@ -28,9 +29,6 @@ public class DockerPullService {
     @Inject
     @NamedDockerClient("ghcr")
     DockerClient dockerClientGhcr;
-
-    @Inject
-    DockerRuntimeConfig dockerRuntimeConfig;
 
     @Inject
     PipelineConfig pipelineConfig;
@@ -41,101 +39,83 @@ public class DockerPullService {
     @Inject
     ContainerConfig containerConfig;
 
-    public void loadApplicationImage(String imageName) throws Exception {
-        if (isRegistryOf(imageName, "private")) {
-            loadApplicationImage(imageName, dockerClientPrivate, "private");
-        } else if (isRegistryOf(imageName, "ghcr") && containerConfig.runtimeImages().stream()
-                .anyMatch(runtimeImage -> isImage(imageName, runtimeImage))) {
-            loadApplicationImage(imageName, dockerClientGhcr, "ghcr");
+    @Inject
+    ContainerImageBO containerImageBO;
+
+    public ContainerRunImageEntity loadApplicationImage(String imageName) {
+        try {
+            return loadAllowedApplicationImage(imageName);
+        } catch (Exception e) {
+            throw pullFailure(imageName, e);
+        }
+    }
+
+    public ContainerRunImageEntity loadPipelineImage(String imageName) {
+        try {
+            return loadOwnImage(imageName, pipelineConfig.imagePrefix());
+        } catch (Exception e) {
+            throw pullFailure(imageName, e);
+        }
+    }
+
+    public ContainerRunImageEntity loadUpdaterImage(String imageName) {
+        try {
+            return loadOwnImage(imageName, updaterConfig.imagePrefix());
+        } catch (WebApplicationException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new InternalServerErrorException("Could not pull image " + imageName + ", details are in the orch-api log", e);
+        }
+    }
+
+    private ContainerRunImageEntity loadAllowedApplicationImage(String imageName) throws Exception {
+        if (containerImageBO.isRegistryOf(imageName, "private")) {
+            return loadApplicationImage(imageName, dockerClientPrivate, "private");
+        } else if (containerImageBO.isRegistryOf(imageName, "ghcr") && containerConfig.runtimeImages().stream()
+                .anyMatch(runtimeImage -> containerImageBO.isImage(imageName, runtimeImage))) {
+            return loadApplicationImage(imageName, dockerClientGhcr, "ghcr");
         } else if (containerConfig.localImagePrefixes().stream().anyMatch(imageName::startsWith)) {
             // built by a local-only pipeline: never pulled, so a registry can not serve an image of the same name
             if (!isAvailableLocally(imageName, dockerClientPrivate)) {
                 throw new NotFoundException("Locally built Docker image not found: " + imageName);
             }
+            return containerImageBO.savePulled(imageName, "private", true);
         } else {
+            containerImageBO.saveError(imageName, "unknown", false, "Image is not from an allowed registry");
             Log.errorf("Docker image %s is not from an allowed registry", imageName);
             throw new ForbiddenException("Docker image registry not allowed: " + imageName);
         }
     }
 
-    public void loadPipelineImage(String imageName) throws Exception {
-        loadOwnImage(imageName, pipelineConfig.imagePrefix());
-    }
-
-    // the image of flnet; a refusal or a missing image stays as it is, any other failure is a server error
-    public void loadUpdaterImage(String imageName) {
-        try {
-            loadOwnImage(imageName, updaterConfig.imagePrefix());
-        } catch (WebApplicationException e) {
-            throw e;
-        } catch (Exception e) {
-            throw new InternalServerErrorException("Could not pull " + imageName + ": " + e.getMessage(), e);
-        }
-    }
-
     // an image of FL-Net itself: exactly the configured prefix, with any tag or digest
-    private void loadOwnImage(String imageName, String prefix) throws Exception {
-        if (isImage(imageName, prefix)) {
-            if (isRegistryOf(imageName, "ghcr")) {
-                loadApplicationImage(imageName, dockerClientGhcr, "ghcr");
-                return;
+    private ContainerRunImageEntity loadOwnImage(String imageName, String prefix) throws Exception {
+        if (containerImageBO.isImage(imageName, prefix)) {
+            if (containerImageBO.isRegistryOf(imageName, "ghcr")) {
+                return loadApplicationImage(imageName, dockerClientGhcr, "ghcr");
             }
-            if (isRegistryOf(imageName, "private")) {
-                loadApplicationImage(imageName, dockerClientPrivate, "private");
-                return;
+            if (containerImageBO.isRegistryOf(imageName, "private")) {
+                return loadApplicationImage(imageName, dockerClientPrivate, "private");
             }
         }
         Log.errorf("Image %s is not an allowed image", imageName);
         throw new ForbiddenException("Image not allowed: " + imageName);
     }
 
-    static boolean isImage(String imageName, String name) {
-        return imageName.equals(name) || imageName.startsWith(name + ":") || imageName.startsWith(name + "@");
-    }
-
-    // An image without registry is on Docker Hub, e.g. nginx:alpine is docker.io/library/nginx:alpine
-    public static String qualified(String imageName) {
-        int slash = imageName.indexOf('/');
-        String first = slash > 0 ? imageName.substring(0, slash) : "";
-        if (first.contains(".") || first.contains(":") || first.equals("localhost")) {
-            return imageName;
-        }
-        return "docker.io/" + (slash > 0 ? "" : "library/") + imageName;
-    }
-
-    // Ensures that the registry URL (ignoring any https/http prefix and trailing slashes)
-    // is a prefix of the image string
-    // -> ensures that the image belongs to the registry configured for the named docker client
-    boolean isRegistryOf(String imageName, String clientName) {
-        String image = qualified(imageName);
-        DockerClientRuntimeConfig config = dockerRuntimeConfig.namedDockerClients().get(clientName);
-        return config != null && config.enabled() && config.registryUrl()
-                .map(registryurl -> registryurl.replaceFirst("^https?://", "").replaceAll("/+$", ""))
-                .filter(url -> {
-                    boolean matches = image.startsWith(url + "/");
-                    if (!matches) {
-                        Log.infof("Registry mismatch for Docker client '%s': image registry '%s', normalized configured registry '%s'",
-                                clientName, image, url);
-                    }
-                    return matches;
-                })
-                .isPresent();
-    }
-
-
-    private void loadApplicationImage(String imageName, DockerClient client, String config) throws Exception {
+    private ContainerRunImageEntity loadApplicationImage(String imageName, DockerClient client, String config) throws Exception {
         Log.infof("Try Pulling Docker image: %s at %s", imageName, config);
         try (PullImageResultCallback pull = client.pullImageCmd(imageName).exec(new PullImageResultCallback())) {
             if (!pull.awaitCompletion(containerConfig.pullTimeout().toMillis(), TimeUnit.MILLISECONDS)) {
                 throw new TimeoutException("Pull of " + imageName + " did not finish within " + containerConfig.pullTimeout());
             }
             Log.infof("Successfully pulled Docker image: %s", imageName);
+            return containerImageBO.savePulled(imageName, config, false);
         } catch (Exception e) {
             if (isAvailableLocally(imageName, client)) {
                 Log.warnf("Failed to pull Docker image %s, using the locally available image: %s", imageName, e.getMessage());
-                return;
+                return containerImageBO.savePulled(imageName, config, true);
             }
             Log.errorf("Failed to pull Docker image %s: %s", imageName, e.getMessage());
+            containerImageBO.saveError(imageName, config, false, e.getMessage());
             if (e instanceof NotFoundException) {
                 throw new NotFoundException("Docker image not found: " + imageName, e);
             }
@@ -150,5 +130,15 @@ public class DockerPullService {
         } catch (NotFoundException e) {
             return false;
         }
+    }
+
+    private RuntimeException pullFailure(String imageName, Exception e) {
+        if (e instanceof WebApplicationException refusal) {
+            return refusal;
+        }
+        if (e instanceof NotFoundException) {
+            return new NotFoundException("Image " + imageName + " was not found in its registry", e);
+        }
+        return new IllegalStateException("Failed to pull Docker image " + imageName + ": " + e.getMessage(), e);
     }
 }

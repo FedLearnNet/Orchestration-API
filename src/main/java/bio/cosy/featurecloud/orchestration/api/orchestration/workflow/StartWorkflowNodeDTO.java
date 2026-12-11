@@ -1,22 +1,21 @@
 package bio.cosy.featurecloud.orchestration.api.orchestration.workflow;
 
 import bio.cosy.featurecloud.orchestration.api.orchestration.workflow.actions.WorkflowNodeInputActionDTO;
-import bio.cosy.featurecloud.orchestration.helper.BaseName;
-import jakarta.validation.constraints.NotBlank;
+import bio.cosy.featurecloud.orchestration.base.BaseStartDTO;
+import bio.cosy.featurecloud.orchestration.helper.ContainerNames;
 import jakarta.validation.constraints.NotNull;
 import lombok.Data;
+import lombok.EqualsAndHashCode;
 
 import java.util.ArrayList;
 import java.util.List;
 
+@EqualsAndHashCode(callSuper = true)
 @Data
-public class StartWorkflowNodeDTO implements BaseName {
+public class StartWorkflowNodeDTO extends BaseStartDTO {
 
     @NotNull(message = "workflowNodeId cannot be null")
     private Long workflowNodeId;
-
-    @NotBlank(message = "appImage cannot be blank")
-    private String appImage;
 
     @NotNull(message = "workflowId cannot be null")
     private Long workflowId;
@@ -33,12 +32,6 @@ public class StartWorkflowNodeDTO implements BaseName {
 
     private Boolean enableRemoteResultSaving = false;
 
-    // Flower SuperLink support: a volume the caller has already uploaded cert/key material into
-    // via the existing /volume endpoints (orch-api never generates or sees the key material
-    // itself). Mounted read-only; null means no cert volume is mounted, unchanged for every
-    // other tool.
-    private String certsVolumeName;
-
     // Flower SuperLink support: publishes a single container port to the host so clinics'
     // SuperNodes can reach it directly. The host port is chosen by the caller (not auto-assigned
     // by Docker) so no response-shape change is needed to report it back. Both null means no
@@ -46,33 +39,18 @@ public class StartWorkflowNodeDTO implements BaseName {
     private Integer publishContainerPort;
     private Integer publishHostPort;
 
-    private List<String> environments = new ArrayList<>();
-
     // container of an external database joined to the app's network
     private String externalSource;
 
-    public String getBasename() {
-        return getWorkflowContainerName(workflowId, workflowNodeId);
-    }
-
     public String getContainerName() {
-        String name = getBasename();
-        name = name.replaceAll("_", "-");
-        return name;
+        return ContainerNames.workflowNodeContainer(workflowId, workflowNodeId);
     }
 
     public String getInputVolumeName() {
-        return createInputVolumeName(getContainerName());
+        return ContainerNames.inputVolume(workflowId, workflowNodeId);
     }
 
     public String getOutputVolumeName() {
-        return createOutputVolumeName(getContainerName());
-    }
-
-
-    public void addEnvironment(String env) {
-        if (env != null && !env.isBlank()) {
-            environments.add(env);
-        }
+        return ContainerNames.outputVolume(workflowId, workflowNodeId);
     }
 }

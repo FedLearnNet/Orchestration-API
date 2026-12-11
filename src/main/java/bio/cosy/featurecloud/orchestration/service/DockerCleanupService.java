@@ -1,14 +1,18 @@
 package bio.cosy.featurecloud.orchestration.service;
 
+import bio.cosy.featurecloud.orchestration.api.orchestration.container.ContainerRunAO;
+import bio.cosy.featurecloud.orchestration.api.orchestration.image.ContainerRunImageAO;
+import bio.cosy.featurecloud.orchestration.api.orchestration.volume.ContainerRunVolumeAO;
+import bio.cosy.featurecloud.orchestration.docker.DockerLabels;
+import bio.cosy.featurecloud.orchestration.docker.LabelsHelper;
 import bio.cosy.featurecloud.orchestration.helper.NamingService;
 import com.github.dockerjava.api.DockerClient;
 import com.github.dockerjava.api.model.Container;
-import bio.cosy.featurecloud.orchestration.docker.DockerLabels;
-import bio.cosy.featurecloud.orchestration.docker.LabelsHelper;
+import io.quarkus.logging.Log;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.NotFoundException;
-import io.quarkus.logging.Log;
+
 import java.util.List;
 
 @ApplicationScoped
@@ -29,35 +33,40 @@ public class DockerCleanupService {
     @Inject
     DockerClient dockerClient;
 
+    @Inject
+    ContainerRunAO containerRunAO;
+
+    @Inject
+    ContainerRunImageAO containerRunImageAO;
+
+    @Inject
+    ContainerRunVolumeAO containerRunVolumeAO;
+
     public void removeImage(String name) {
         try {
             dockerClient.removeImageCmd(name).withForce(true).exec();
+            containerRunImageAO.markRemoved(name);
             Log.infof("Removed image %s", name);
+        } catch (com.github.dockerjava.api.exception.NotFoundException e) {
+            containerRunImageAO.markRemoved(name);
+            Log.infof("Image %s is already removed", name);
         } catch (Exception e) {
             Log.warnf("Failed to remove image %s: %s", name, e.getMessage());
         }
     }
 
-    /**
-     * Cleans up a Docker container and its associated resources.
-     * Stops the container, removes its dedicated network, and optionally removes the container and its associated volumes.
-     *
-     * @param containerId            The ID of the container to clean up.
-     * @param removeContainer        Whether to remove the container itself. The container is always stopped when calling this method.
-     * @param removeVolumes          Whether to remove volumes associated with the container.
-     * @param removeDedicatedNetwork Whether to remove the dedicated network associated with the container.
-     */
-    public void cleanupContainer(String containerId, boolean removeContainer, boolean removeVolumes, boolean removeDedicatedNetwork) {
-        if (removeVolumes && !removeContainer) {
-            Log.warn("Removing volumes without removing the container may fail.");
-        }
+    // stops and removes the container with its dedicated networks and updates its run;
+    // its volumes only when asked, also tracked ones of a container that is already gone
+    public void cleanupContainer(String containerId, boolean removeVolumes) {
         Container container;
         try {
             container = dockerAppService.getById(containerId);
         } catch (NotFoundException e) {
             Log.warnf("Skipping cleanup: container=%s system_name=%s is already removed", containerId, NamingService.getSystemName());
-            if (removeDedicatedNetwork) {
-                dockerNetworkService.removeDedicatedNetworksOf(containerId);
+            dockerNetworkService.removeDedicatedNetworksOf(containerId);
+            containerRunAO.markRemoved(containerId);
+            if (removeVolumes) {
+                removeTrackedVolumes(containerId);
             }
             return;
         }
@@ -68,28 +77,24 @@ public class DockerCleanupService {
                             : container.getLabels().get(DockerLabels.SYSTEM_NAME.toString()));
             return;
         }
-        Log.infof("Cleaning up container=%s names=%s state=%s labels=%s (removeContainer=%s, removeVolumes=%s, removeDedicatedNetwork=%s)",
+        Log.infof("Cleaning up container=%s names=%s state=%s labels=%s (removeVolumes=%s)",
                 containerId, java.util.Arrays.toString(container.getNames()), container.getState(), container.getLabels(),
-                removeContainer, removeVolumes, removeDedicatedNetwork);
+                removeVolumes);
 
-        // 2. Stop container (always)
-        if (dockerAppService.isRunning(containerId)) {
+        if ("running".equalsIgnoreCase(container.getState())) {
+            containerRunAO.markStopRequested(containerId);
             dockerAppService.stopContainer(containerId);
         }
 
-        // 3. Remove dedicated network while the container can still be inspected
-        if (removeDedicatedNetwork) {
-            dockerNetworkExternalDBService.removeForwarder(containerId);
-            dockerNetworkService.removeDedicatedNetwork(containerId);
-        }
+        // dedicated networks first, while the container can still be inspected
+        releaseNetworks(containerId);
 
-        // 4. Remove container
-        if (removeContainer && !dockerAppService.removeApplication(containerId)) {
+        if (!dockerAppService.removeApplication(containerId)) {
             throw new IllegalStateException("Failed to remove container " + containerId
                     + " for system_name=" + NamingService.getSystemName() + "; retaining its volumes");
         }
+        containerRunAO.markRemoved(containerId);
 
-        // 5. Remove associated volumes (using fetched metadata)
         if (removeVolumes && container.getMounts() != null) {
             container.getMounts().forEach(mount -> {
                 if (mount.getName() != null) { // Filter out anonymous/bind mounts where name is null
@@ -98,21 +103,33 @@ public class DockerCleanupService {
                 }
             });
         }
+        if (removeVolumes) {
+            removeTrackedVolumes(containerId);
+        }
+    }
+
+    private void removeTrackedVolumes(String containerId) {
+        containerRunVolumeAO.findRemovableNamesOfContainer(containerId).forEach(dockerVolumeService::removeVolume);
+    }
+
+    public void releaseNetworks(String containerId) {
+        dockerNetworkExternalDBService.removeForwarder(containerId);
+        dockerNetworkService.removeDedicatedNetwork(containerId);
     }
 
     public void cleanupWorkflow(Long workflowId) {
-        List<Container> containers = dockerAppService.getWorkflowContainers(workflowId);
+        List<Container> containers = dockerAppService.listByLabels(LabelsHelper.createLabelsWorkflow(workflowId));
         for (Container container : containers) {
-            cleanupContainer(container.getId(), true, true, true);
+            cleanupContainer(container.getId(), true);
         }
         // Volumes no container mounts, e.g. inputs of a node that never started
         dockerVolumeService.cleanupWorkflowVolumes(workflowId);
     }
 
     public void cleanupWorkflowNode(Long workflowNodeId) {
-        List<Container> containers = dockerAppService.getWorkflowNodeContainers(workflowNodeId);
+        List<Container> containers = dockerAppService.listByLabels(LabelsHelper.createLabelsForWorkflowNode(workflowNodeId));
         for (Container container : containers) {
-            cleanupContainer(container.getId(), true, false, true);
+            cleanupContainer(container.getId(), false);
         }
     }
 }

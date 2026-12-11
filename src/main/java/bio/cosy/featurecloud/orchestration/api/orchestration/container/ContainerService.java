@@ -5,6 +5,7 @@ import com.github.dockerjava.api.command.CreateContainerResponse;
 import com.github.dockerjava.api.model.Container;
 import io.quarkus.security.Authenticated;
 import io.smallrye.mutiny.Multi;
+import jakarta.validation.Valid;
 import jakarta.ws.rs.*;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
@@ -61,6 +62,17 @@ public interface ContainerService {
     @Operation(summary = "get specific saved container")
     @APIResponse(responseCode = "200", description = "Container")
     ContainerRunDTO getRun(@PathParam("id") Long id);
+
+    @POST
+    @Path("run/cleanup")
+    @Operation(summary = "Clean up every run the caller does not list as open, in the background",
+            description = "Called periodically by the learning API. A run counts as open when its container or "
+                    + "execution attempt is listed; closed runs lose their container, dedicated networks and the "
+                    + "volumes no open run uses. Open runs are synced with Docker: unobserved exits are recorded, "
+                    + "vanished containers marked removed.")
+    @APIResponse(responseCode = "202", description = "Cleanup started")
+    @APIResponse(responseCode = "409", description = "A cleanup is still running, this call is skipped")
+    Response cleanupClosedRuns(@Valid OpenRunsDTO openRuns);
 
     @GET
     @Path("run/{id}/logs")

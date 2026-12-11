@@ -2,11 +2,15 @@ import bio.cosy.featurecloud.orchestration.api.orchestration.workflow.StartWorkf
 import bio.cosy.featurecloud.orchestration.api.orchestration.workflow.actions.WorkflowNodeInputActionDTO;
 import com.github.dockerjava.api.DockerClient;
 import com.github.dockerjava.api.async.ResultCallback;
+import bio.cosy.featurecloud.orchestration.docker.LabelsHelper;
 import com.github.dockerjava.api.command.CreateContainerResponse;
+import com.github.dockerjava.api.command.InspectVolumeResponse;
+import com.github.dockerjava.api.model.Container;
 import com.github.dockerjava.api.model.Frame;
 import io.quarkus.test.junit.QuarkusTest;
 import io.quarkus.test.common.QuarkusTestResource;
 import io.restassured.http.ContentType;
+import io.restassured.response.ValidatableResponse;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.core.MediaType;
 import org.junit.jupiter.api.Assertions;
@@ -14,14 +18,12 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.ServerSocket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -29,6 +31,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
@@ -159,12 +162,81 @@ public class WorkflowIntegrationTest {
                 .then()
                 .statusCode(anyOf(is(200), is(204)));
 
-        // 7. Verify no containers of this workflow are left
+        // 7. Verify no containers or volumes of this workflow are left
         given()
                 .when().get("/container/running")
                 .then()
                 .statusCode(200)
                 .body("findAll { it.Labels['featurecloud.workflow.id'] == '" + WORKFLOW_ID + "' }.size()", equalTo(0));
+        Assertions.assertTrue(workflowVolumes(WORKFLOW_ID).isEmpty(), "Workflow cleanup should remove its volumes");
+    }
+
+    @Test
+    public void missingInputFileFailsTheNextStep(@TempDir Path tempDir) throws IOException {
+        long workflowId = 501L;
+        try {
+            StartWorkflowNodeDTO first = getStartDTO(workflowId, 1L);
+            first.setIsFistNode(true);
+            startNode(first).statusCode(200);
+
+            Path file = tempDir.resolve("present.txt");
+            Files.writeString(file, "present");
+            given()
+                    .multiPart("file", file.toFile())
+                    .contentType(MediaType.MULTIPART_FORM_DATA)
+                    .when().post("/volume/workflow/{workflowId}/node/{workflowNodeId}/upload", workflowId, 1L)
+                    .then()
+                    .statusCode(204);
+            given()
+                    .when().put("/volume/workflow/{workflowId}/node/{workflowNodeId}/move-to-output", workflowId, 1L)
+                    .then()
+                    .statusCode(200);
+
+            StartWorkflowNodeDTO second = getStartDTO(workflowId, 2L);
+            second.setInputs(getActionDTOs(1L, true, "missing.txt"));
+            startNode(second).statusCode(400);
+
+            Assertions.assertTrue(workflowNodeContainers(workflowId, 2L).isEmpty(),
+                    "A step whose input could not be copied must not start");
+        } finally {
+            cleanupWorkflow(workflowId);
+        }
+    }
+
+    @Test
+    public void missingPreviousNodeVolumeReturnsNotFound() {
+        long workflowId = 502L;
+        try {
+            StartWorkflowNodeDTO step = getStartDTO(workflowId, 2L);
+            step.setInputs(getActionDTOs(7L, true, "anything.txt"));
+            startNode(step).statusCode(404);
+        } finally {
+            cleanupWorkflow(workflowId);
+        }
+    }
+
+    @Test
+    public void stepCleanupRemovesTheStepContainer() {
+        long workflowId = 503L;
+        try {
+            StartWorkflowNodeDTO step = getStartDTO(workflowId, 1L);
+            step.setIsFistNode(true);
+            step.addEnvironment("APP_ID=503001");
+            startNode(step).statusCode(200);
+            Assertions.assertEquals(1, workflowNodeContainers(workflowId, 1L).size());
+
+            given()
+                    .queryParam("cleanup", true)
+                    .queryParam("background", false)
+                    .when().delete("/container/workflow/step/{appId}", "503001")
+                    .then()
+                    .statusCode(200);
+
+            Assertions.assertTrue(workflowNodeContainers(workflowId, 1L).isEmpty(),
+                    "Step cleanup should remove the container labelled with its APP_ID");
+        } finally {
+            cleanupWorkflow(workflowId);
+        }
     }
 
     // Start a dumnmy workflow step with needsInternetAccess=false
@@ -314,107 +386,45 @@ public class WorkflowIntegrationTest {
         Assertions.assertEquals(200, response.statusCode(), "nginx should answer on the published host port");
     }
 
-    // Flower SuperLink support: cert/key material staged into a named volume ahead of time
-    // (the existing /volume upload endpoints) must be readable, but not writable, from inside
-    // the container it's mounted into.
-    @Test
-    public void certsVolumeIsMountedReadOnlyInContainer() throws Exception {
-        String certsVolumeName = "test-certs-volume-" + System.currentTimeMillis();
-        given()
-                .contentType(ContentType.JSON)
-                .when().post("/volume/{name}", certsVolumeName)
-                .then()
-                .statusCode(201);
-
-        Path certFile = Files.createTempFile("ca", ".crt");
-        Files.writeString(certFile, "dummy-ca-cert-contents");
-
-        try {
-            given()
-                    .multiPart("file", certFile.toFile())
-                    .multiPart("fileName", "ca.crt")
-                    .contentType(MediaType.MULTIPART_FORM_DATA)
-                    .when().post("/volume/{name}/upload", certsVolumeName)
-                    .then()
-                    .statusCode(anyOf(is(200), is(204)));
-
-            long workflowId = 997L;
-            StartWorkflowNodeDTO step = getStartDTO(1L);
-            step.setWorkflowId(workflowId);
-            step.setIsFistNode(true);
-            step.setCertsVolumeName(certsVolumeName);
-
-            try {
-                CreateContainerResponse response = given()
-                        .contentType(ContentType.JSON)
-                        .body(step)
-                        .when().post("/container/workflow")
-                        .then()
-                        .statusCode(200)
-                        .body("Id", notNullValue())
-                        .extract().as(CreateContainerResponse.class);
-
-                String content = execAndCapture(response.getId(), "cat", "/mnt/certs/ca.crt");
-                Assertions.assertEquals("dummy-ca-cert-contents", content.trim(),
-                        "Certs volume content should be readable inside the container");
-
-                Long writeExitCode = execAndGetExitCode(response.getId(), "sh", "-c", "touch /mnt/certs/should-fail");
-                Assertions.assertNotEquals(0L, writeExitCode, "Certs volume should be mounted read-only");
-            } finally {
-                given()
-                        .when().delete("/docker/workflow/{workflowId}/cleanup", workflowId)
-                        .then()
-                        .statusCode(anyOf(is(200), is(204)));
-            }
-        } finally {
-            Files.deleteIfExists(certFile);
-            given()
-                    .when().delete("/volume/{name}", certsVolumeName)
-                    .then()
-                    .statusCode(anyOf(is(200), is(204), is(404)));
-        }
-    }
-
-    private String execAndCapture(String containerId, String... cmd) throws Exception {
-        var exec = dockerClient.execCreateCmd(containerId)
-                .withAttachStdout(true)
-                .withAttachStderr(true)
-                .withCmd(cmd)
-                .exec();
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        dockerClient.execStartCmd(exec.getId())
-                .exec(new ResultCallback.Adapter<Frame>() {
-                    @Override
-                    public void onNext(Frame frame) {
-                        try {
-                            out.write(frame.getPayload());
-                        } catch (IOException ignored) {
-                            // best-effort capture only
-                        }
-                    }
-                })
-                .awaitCompletion();
-        return out.toString(StandardCharsets.UTF_8);
-    }
-
-    private Long execAndGetExitCode(String containerId, String... cmd) throws Exception {
-        var exec = dockerClient.execCreateCmd(containerId)
-                .withAttachStdout(true)
-                .withAttachStderr(true)
-                .withCmd(cmd)
-                .exec();
-        dockerClient.execStartCmd(exec.getId())
-                .exec(new ResultCallback.Adapter<Frame>())
-                .awaitCompletion();
-        return dockerClient.inspectExecCmd(exec.getId()).exec().getExitCodeLong();
-    }
-
     private StartWorkflowNodeDTO getStartDTO(Long workflowNodeId) {
+        return getStartDTO(WORKFLOW_ID, workflowNodeId);
+    }
+
+    private StartWorkflowNodeDTO getStartDTO(long workflowId, Long workflowNodeId) {
         StartWorkflowNodeDTO step = new StartWorkflowNodeDTO();
         step.setAppImage(TEST_IMAGE);
         step.setWorkflowNodeId(workflowNodeId);
-        step.setWorkflowId(WORKFLOW_ID);
+        step.setWorkflowId(workflowId);
         return step;
+    }
+
+    private ValidatableResponse startNode(StartWorkflowNodeDTO step) {
+        return given()
+                .contentType(ContentType.JSON)
+                .body(step)
+                .when().post("/container/workflow")
+                .then();
+    }
+
+    private void cleanupWorkflow(long workflowId) {
+        given()
+                .when().delete("/docker/workflow/{workflowId}/cleanup", workflowId)
+                .then()
+                .statusCode(200);
+    }
+
+    private List<Container> workflowNodeContainers(long workflowId, long workflowNodeId) {
+        return dockerClient.listContainersCmd()
+                .withShowAll(true)
+                .withLabelFilter(LabelsHelper.createLabelsForWorkflowNode(workflowId, workflowNodeId))
+                .exec();
+    }
+
+    private List<InspectVolumeResponse> workflowVolumes(long workflowId) {
+        return Objects.requireNonNullElse(dockerClient.listVolumesCmd()
+                .withFilter("label", LabelsHelper.toFilters(LabelsHelper.createLabelsWorkflow(workflowId)))
+                .exec()
+                .getVolumes(), List.of());
     }
 
     private void startStep(StartWorkflowNodeDTO step) {

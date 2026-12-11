@@ -1,5 +1,7 @@
 package bio.cosy.featurecloud.orchestration.service;
 
+import bio.cosy.featurecloud.orchestration.api.orchestration.OrchestrationEntityStatus;
+import bio.cosy.featurecloud.orchestration.api.orchestration.network.ContainerRunNetworkAO;
 import bio.cosy.featurecloud.orchestration.config.ContainerConfig;
 import bio.cosy.featurecloud.orchestration.docker.ContainerNetworkAccess;
 import com.github.dockerjava.api.DockerClient;
@@ -38,6 +40,9 @@ public class DockerNetworkService {
 
     @Inject
     ContainerConfig containerConfig;
+
+    @Inject
+    ContainerRunNetworkAO containerRunNetworkAO;
 
     void onStartup(@Observes StartupEvent event) {
         if (!containerConfig.network().cleanupOrphans()) {
@@ -150,17 +155,7 @@ public class DockerNetworkService {
 
         for (String networkName : dedicatedNetworks.keySet()) {
             Log.infof("Removing dedicated network %s from container %s", networkName, containerId);
-            try {
-                // Every participant we attached still holds an endpoint on the network and docker
-                // refuses to remove a network with active endpoints, so disconnect them all first.
-                disconnectAllContainers(networkName);
-                dockerClient.removeNetworkCmd(networkName).exec();
-            } catch (NotFoundException ex) {
-                // Network is already gone — nothing to do.
-                Log.warnf("Dedicated network %s not found (already removed) for container %s", networkName, containerId);
-            } catch (DockerException ex) {
-                Log.errorf(ex, "Failed to remove dedicated network %s from container %s: %s", networkName, containerId, ex.getMessage());
-            }
+            removeNetwork(networkName);
         }
     }
 
@@ -195,6 +190,25 @@ public class DockerNetworkService {
         return removed;
     }
 
+    public int removeOrphanedTrackedNetworks() {
+        int removed = 0;
+        for (String networkName : containerRunNetworkAO.findOrphanedNames()) {
+            Matcher matcher = DEDICATED_NETWORK.matcher(networkName);
+            if (matcher.find() && containerExists(matcher.group(1))) {
+                continue;
+            }
+            Matcher byName = DEDICATED_NETWORK_BY_NAME.matcher(networkName);
+            if (byName.matches() && containerExistsByName(byName.group(1))) {
+                continue;
+            }
+            if (removeNetwork(networkName)) {
+                removed++;
+            }
+        }
+        Log.infof("Removed %d orphaned tracked networks", removed);
+        return removed;
+    }
+
     boolean containerExists(String containerId) {
         try {
             dockerClient.inspectContainerCmd(containerId).exec();
@@ -217,12 +231,15 @@ public class DockerNetworkService {
             // Participants such as the learning API still hold endpoints and block the removal
             disconnectAllContainers(networkName);
             dockerClient.removeNetworkCmd(networkName).exec();
+            containerRunNetworkAO.updateStatus(networkName, OrchestrationEntityStatus.STOPPED, true);
             Log.infof("Removed dedicated network %s", networkName);
             return true;
         } catch (NotFoundException ex) {
+            containerRunNetworkAO.updateStatus(networkName, OrchestrationEntityStatus.STOPPED, true);
             Log.debugf("Dedicated network %s is already removed", networkName);
             return false;
         } catch (DockerException ex) {
+            containerRunNetworkAO.updateStatus(networkName, OrchestrationEntityStatus.FAILED, false);
             Log.warnf("Failed to remove dedicated network %s: %s", networkName, ex.getMessage());
             return false;
         }
@@ -366,7 +383,9 @@ public class DockerNetworkService {
         }
 
         Log.infof("Creating dedicated network '%s' (internalOnly=%s)", networkName, internalOnly);
-        CreateNetworkResponse created = createNetwork(networkName, internalOnly);
+        String trackedName = networkName;
+        CreateNetworkResponse created = createTrackedNetwork(networkName, internalOnly,
+                () -> containerRunNetworkAO.create(trackedName, containerId));
         String networkId = created.getId();
         Log.infof("Created dedicated network '%s' with id %s", networkName, networkId);
         try {
@@ -376,7 +395,7 @@ public class DockerNetworkService {
             }
         } catch (RuntimeException ex) {
             // Nothing tears the network down once the start failed, so do it here
-            removeNetwork(networkId);
+            removeNetwork(networkName);
             throw ex;
         }
     }
@@ -401,11 +420,12 @@ public class DockerNetworkService {
      * handling: it finds this network by inspecting the container's actual attached networks, not by
      * parsing the name.
      *
+     * @param runId          the tracked container run the network is recorded for (the container id is not known yet)
      * @param containerName the container's intended name (StartWorkflowNodeDTO#getContainerName())
      * @param access         the network capabilities the container is about to be started with
      * @return the created network's id, to pass into DockerAppService#startApplication
      */
-    public String createDedicatedNetworkForPublishedPort(String containerName, ContainerNetworkAccess access) {
+    public String createDedicatedNetworkForPublishedPort(Long runId, String containerName, ContainerNetworkAccess access) {
         Set<String> participants = resolveParticipants(access);
         boolean internalOnly = access.internalOnly();
         String networkName = "fl-byname-" + containerName + "-network-" + UUID.randomUUID();
@@ -415,7 +435,9 @@ public class DockerNetworkService {
 
         Log.infof("Creating dedicated network '%s' for container '%s' before it exists, so its published port "
                 + "survives container start (internalOnly=%s)", networkName, containerName, internalOnly);
-        CreateNetworkResponse created = createNetwork(networkName, internalOnly);
+        String trackedName = networkName;
+        CreateNetworkResponse created = createTrackedNetwork(networkName, internalOnly,
+                () -> containerRunNetworkAO.createForRun(trackedName, runId));
         String networkId = created.getId();
         Log.infof("Created dedicated network '%s' with id %s", networkName, networkId);
         try {
@@ -423,7 +445,8 @@ public class DockerNetworkService {
                 connectContainerToNetwork(participant, networkId);
             }
         } catch (RuntimeException ex) {
-            removeNetwork(networkId);
+            // Nothing tears the network down once the start failed, so do it here
+            removeNetwork(networkName);
             throw ex;
         }
         return networkId;
@@ -439,6 +462,20 @@ public class DockerNetworkService {
             relay().ifPresent(participants::add);
         }
         return participants;
+    }
+
+    private CreateNetworkResponse createTrackedNetwork(String networkName, boolean internalOnly, Runnable recordRow) {
+        // recorded first, so a crash during the creation still leaves a row the cleanup finds
+        recordRow.run();
+        CreateNetworkResponse created;
+        try {
+            created = createNetwork(networkName, internalOnly);
+        } catch (Exception ex) {
+            containerRunNetworkAO.updateStatus(networkName, OrchestrationEntityStatus.FAILED, true);
+            throw ex;
+        }
+        containerRunNetworkAO.updateStatus(networkName, OrchestrationEntityStatus.STARTED, false);
+        return created;
     }
 
     private CreateNetworkResponse createNetwork(String networkName, boolean internalOnly) {

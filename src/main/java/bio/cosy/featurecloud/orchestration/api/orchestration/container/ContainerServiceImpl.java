@@ -1,5 +1,6 @@
 package bio.cosy.featurecloud.orchestration.api.orchestration.container;
 
+import bio.cosy.featurecloud.orchestration.service.DockerCleanupService;
 import bio.cosy.featurecloud.orchestration.api.logging.ContainerLogAO;
 import bio.cosy.featurecloud.orchestration.api.logging.ContainerLogDTO;
 import bio.cosy.featurecloud.orchestration.config.ContainerConfig;
@@ -7,6 +8,7 @@ import bio.cosy.featurecloud.orchestration.helper.ContainerNetworkEnv;
 import bio.cosy.featurecloud.orchestration.service.DockerAppService;
 import com.github.dockerjava.api.command.CreateContainerResponse;
 import com.github.dockerjava.api.model.Container;
+import io.quarkus.logging.Log;
 import io.smallrye.mutiny.Multi;
 import io.smallrye.mutiny.Uni;
 import io.smallrye.mutiny.infrastructure.Infrastructure;
@@ -36,6 +38,12 @@ public class ContainerServiceImpl implements ContainerService {
     ContainerPipelineBO pipelineBO;
 
     @Inject
+    DockerCleanupService dockerCleanupService;
+
+    @Inject
+    ContainerRunCleanupBO runCleanupBO;
+
+    @Inject
     ContainerLogAO containerLogAO;
 
     @Inject
@@ -56,7 +64,7 @@ public class ContainerServiceImpl implements ContainerService {
 
     @Override
     public List<Container> list() {
-        return dockerAppService.showRunning();
+        return dockerAppService.listOwned();
     }
 
     @Override
@@ -112,6 +120,13 @@ public class ContainerServiceImpl implements ContainerService {
     }
 
     @Override
+    public Response cleanupClosedRuns(OpenRunsDTO openRuns) {
+        return runCleanupBO.cleanupClosedRunsInBackground(openRuns)
+                ? Response.accepted().build()
+                : Response.status(Response.Status.CONFLICT).build();
+    }
+
+    @Override
     @Transactional
     public List<ContainerLogDTO> getRunLogs(Long id) {
         return containerLogAO.findByContainerRun(id);
@@ -125,8 +140,8 @@ public class ContainerServiceImpl implements ContainerService {
             containerNetworkEnv.getNetworkEnvVariables(port, path, host,
                             false)
                     .forEach(createDTO::addEnvironment);
-            createDTO.addEnvironment("SEND_CONSOLE_LOG=" + Boolean.toString(sendConsoleLog));
-            createDTO.addEnvironment("DEV_MODE=false");
+            createDTO.addEnv("SEND_CONSOLE_LOG", Boolean.toString(sendConsoleLog));
+            createDTO.addEnv("DEV_MODE", false);
         }
         return appBO.startContainer(createDTO);
     }
@@ -143,18 +158,20 @@ public class ContainerServiceImpl implements ContainerService {
     @Override
     public Response cleanupWorkflow(String containerId, boolean cleanup) {
         try {
-            appBO.stopContainer(containerId, cleanup);
+            dockerCleanupService.cleanupContainer(containerId, cleanup);
             return Response.ok().build();
         } catch (NotFoundException e) {
             return Response.ok().build();
         } catch (Exception e) {
-            return Response.status(Response.Status.BAD_REQUEST).entity(e.getMessage()).build();
+            Log.errorf(e, "Error stopping container %s", containerId);
+            return Response.status(Response.Status.BAD_REQUEST)
+                    .entity("Could not stop the container, details are in the orch-api log").build();
         }
     }
 
     @Override
     public List<Container> listFeatureCloud() {
-        return dockerAppService.showFeatureCloudContainers();
+        return dockerAppService.listOwned();
     }
 
     @Override
@@ -163,7 +180,9 @@ public class ContainerServiceImpl implements ContainerService {
             appBO.stopContainers(containerIds, cleanup);
             return Response.ok().build();
         } catch (Exception e) {
-            return Response.status(Response.Status.BAD_REQUEST).entity(e.getMessage()).build();
+            Log.errorf(e, "Error stopping containers %s", containerIds);
+            return Response.status(Response.Status.BAD_REQUEST)
+                    .entity("Could not stop the containers, details are in the orch-api log").build();
         }
     }
 }
