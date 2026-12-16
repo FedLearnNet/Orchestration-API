@@ -73,8 +73,14 @@ public interface ContainerConfig {
     }
 
     interface Cpu {
+        // docker only: relative weight, nothing is reserved
         @WithName("shares")
         Optional<Integer> shares();
+
+        // kubernetes only: CPU reserved per app; the scheduler leaves an app pending while no node has it free
+        @WithName("request")
+        @WithDefault("250m")
+        String request();
     }
 
     interface Enable {

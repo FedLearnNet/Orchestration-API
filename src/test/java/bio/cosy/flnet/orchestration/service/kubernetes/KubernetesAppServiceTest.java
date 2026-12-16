@@ -78,9 +78,11 @@ class KubernetesAppServiceTest {
         assertEquals("ghcr.io/fl/app:1", container.getImage());
         assertEquals("Never", pod.getSpec().getRestartPolicy());
         assertFalse(pod.getSpec().getAutomountServiceAccountToken());
+        assertEquals(10L, pod.getSpec().getTerminationGracePeriodSeconds());
         assertFalse(pod.getSpec().getEnableServiceLinks());
         assertEquals("1073741824", container.getResources().getLimits().get("memory").toString());
-        assertEquals("2000m", container.getResources().getRequests().get("cpu").toString());
+        // shares are a docker weight; the small default request lets several apps share a node
+        assertEquals("250m", container.getResources().getRequests().get("cpu").toString());
         assertEquals("0", container.getResources().getRequests().get("memory").toString());
         assertEquals("a=b=c", container.getEnv().getFirst().getName() + "=" + container.getEnv().getFirst().getValue());
         assertTrue(LabelsHelper.isOwned(started.getLabels()));

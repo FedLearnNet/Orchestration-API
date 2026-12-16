@@ -33,6 +33,18 @@ public class KubernetesNetworkService implements OrchestrationNetworkService {
 
     static final String ISOLATION_POLICY = "fl-isolation";
     static final String POD_LABEL = "flnet.pod";
+    // all IPv4 but 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10 (shared, pods on EKS custom networking), 127.0.0.0/8,
+    // 169.254.0.0/16 (link-local, cloud metadata service), 172.16.0.0/12, 192.168.0.0/16 and 224.0.0.0/3;
+    // the cluster sits in these, so internet apps reach none of it
+    static final List<String> PUBLIC_RANGES = List.of(
+            "1.0.0.0/8", "2.0.0.0/7", "4.0.0.0/6", "8.0.0.0/7", "11.0.0.0/8", "12.0.0.0/6", "16.0.0.0/4", "32.0.0.0/3",
+            "64.0.0.0/3", "96.0.0.0/6", "100.0.0.0/10", "100.128.0.0/9", "101.0.0.0/8", "102.0.0.0/7", "104.0.0.0/5",
+            "112.0.0.0/5", "120.0.0.0/6", "124.0.0.0/7", "126.0.0.0/8", "128.0.0.0/3", "160.0.0.0/5", "168.0.0.0/8",
+            "169.0.0.0/9", "169.128.0.0/10", "169.192.0.0/11", "169.224.0.0/12", "169.240.0.0/13", "169.248.0.0/14",
+            "169.252.0.0/15", "169.255.0.0/16", "170.0.0.0/7", "172.0.0.0/12", "172.32.0.0/11", "172.64.0.0/10",
+            "172.128.0.0/9", "173.0.0.0/8", "174.0.0.0/7", "176.0.0.0/4", "192.0.0.0/9", "192.128.0.0/11",
+            "192.160.0.0/13", "192.169.0.0/16", "192.170.0.0/15", "192.172.0.0/14", "192.176.0.0/12", "192.192.0.0/10",
+            "193.0.0.0/8", "194.0.0.0/7", "196.0.0.0/6", "200.0.0.0/5", "208.0.0.0/4");
     // CoreDNS on k3s, EKS, GKE and AKS
     static final Map<String, String> DNS_NAMESPACE = Map.of("kubernetes.io/metadata.name", "kube-system");
     static final Map<String, String> DNS_PODS = Map.of("k8s-app", "kube-dns");
@@ -83,7 +95,7 @@ public class KubernetesNetworkService implements OrchestrationNetworkService {
             spec.addNewIngress().withFrom(peers).endIngress().addNewEgress().withTo(peers).endEgress();
         }
         if (!access.internalOnly()) {
-            spec.addNewEgress().addNewTo().withNewIpBlock().withCidr("0.0.0.0/0").endIpBlock().endTo().endEgress();
+            spec.addNewEgress().withTo(publicPeers()).endEgress();
         }
         NetworkPolicy policy = new NetworkPolicyBuilder()
                 .withNewMetadata()
@@ -107,6 +119,13 @@ public class KubernetesNetworkService implements OrchestrationNetworkService {
             return Optional.empty();
         }
         return Optional.of(new NetworkPolicyPeerBuilder().withNewPodSelector().withMatchLabels(selector).endPodSelector().build());
+    }
+
+    // allowed blocks, not 0.0.0.0/0 with except: VPC CNI lets an except override the allowed participants
+    List<NetworkPolicyPeer> publicPeers() {
+        return PUBLIC_RANGES.stream()
+                .map(block -> new NetworkPolicyPeerBuilder().withNewIpBlock().withCidr(block).endIpBlock().build())
+                .toList();
     }
 
     // on top of the participants, e.g. an external source

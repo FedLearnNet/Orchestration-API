@@ -48,7 +48,7 @@ public class NetworkKubernetesTest {
     @Test
     public void testPodOnlyReachesItsParticipants() throws Exception {
         startServer("participant", Map.of("app", "participant"), true, List.of());
-        startServer("outsider", Map.of("app", "outsider"), true, List.of());
+        String outsiderIp = startServer("outsider", Map.of("app", "outsider"), true, List.of()).getStatus().getPodIP();
         String databaseIp = startServer("database", Map.of("app", "database"), false, List.of()).getStatus().getPodIP();
         String app = "fl-app";
         // set on creation by the app service for an external source address
@@ -84,6 +84,10 @@ public class NetworkKubernetesTest {
 
         orchestrationNetworkFacade.connectContainerToNetworks(app, new ContainerNetworkAccess(true, false, false), Set.of("participant"));
         assertTrue(eventually(app, INTERNET, true));
+        // the internet only, not the cluster
+        assertTrue(eventually(app, "http://participant:8080", true));
+        assertTrue(eventually(app, "http://outsider:8080", false));
+        assertTrue(eventually(app, "http://" + outsiderIp + ":8080", false));
 
         orchestrationNetworkFacade.removeDedicatedNetwork(app);
         assertNull(kubernetesClient.network().networkPolicies().withName(app + "-network").get());

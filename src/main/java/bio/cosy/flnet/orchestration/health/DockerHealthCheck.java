@@ -1,5 +1,7 @@
 package bio.cosy.flnet.orchestration.health;
 
+import bio.cosy.flnet.orchestration.config.ContainerConfig;
+import bio.cosy.flnet.orchestration.config.ContainerRuntime;
 import com.github.dockerjava.api.DockerClient;
 import com.github.dockerjava.api.model.Info;
 import com.github.dockerjava.api.model.Version;
@@ -16,8 +18,14 @@ public class DockerHealthCheck implements HealthCheck {
     @Inject
     DockerClient docker;
 
+    @Inject
+    ContainerConfig containerConfig;
+
     @Override
     public HealthCheckResponse call() {
+        if (containerConfig.runtime() != ContainerRuntime.DOCKER) {
+            return HealthCheckResponse.named("docker-host-readiness").up().withData("runtime", containerConfig.runtime().identifier()).build();
+        }
         long start = System.nanoTime();
         try {
             docker.pingCmd().exec();

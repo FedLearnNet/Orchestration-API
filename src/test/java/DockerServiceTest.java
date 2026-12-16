@@ -26,7 +26,7 @@ public class DockerServiceTest {
                 .then()
                 .statusCode(200)
                 .contentType(ContentType.JSON)
-                .body("runtime", equalTo("docker"))
+                .body("runtime", equalTo("DOCKER"))
                 .body("containersTotal", greaterThanOrEqualTo(0))
                 .body("images", greaterThanOrEqualTo(0));
     }

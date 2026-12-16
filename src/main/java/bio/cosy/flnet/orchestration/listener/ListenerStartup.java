@@ -1,5 +1,7 @@
 package bio.cosy.flnet.orchestration.listener;
 
+import bio.cosy.flnet.orchestration.config.ContainerConfig;
+import bio.cosy.flnet.orchestration.config.ContainerRuntime;
 import io.quarkus.logging.Log;
 import io.quarkus.runtime.ShutdownEvent;
 import io.quarkus.runtime.StartupEvent;
@@ -20,9 +22,16 @@ public class ListenerStartup {
     @Inject
     ManagedExecutor executor;
 
+    @Inject
+    ContainerConfig containerConfig;
+
     private Cancellable subscription;
 
     void onStartup(@Observes @Priority(3000) StartupEvent event) {
+        // kubernetes: ended runs are found by the run cleanup
+        if (containerConfig.runtime() != ContainerRuntime.DOCKER) {
+            return;
+        }
         subscription = dockerEventListener.events()
                 .runSubscriptionOn(executor)
                 .onFailure().invoke(failure -> Log.warn("Docker event stream failed; reconnecting", failure))

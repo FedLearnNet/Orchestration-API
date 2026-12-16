@@ -293,6 +293,8 @@ public class KubernetesAppService implements OrchestrationAppService {
                 .endMetadata()
                 .withNewSpec()
                 .withRestartPolicy("Never")
+                // stopping at the deadline uses this, not the grace period of the delete
+                .withTerminationGracePeriodSeconds(STOP_GRACE_SECONDS)
                 // apps get no kubernetes API access and no service env vars
                 .withAutomountServiceAccountToken(false)
                 .withEnableServiceLinks(false)
@@ -372,7 +374,8 @@ public class KubernetesAppService implements OrchestrationAppService {
             // docker reserves nothing; without a request the whole limit is reserved and the pod may never be scheduled
             requests.put("memory", new Quantity("0"));
         });
-        containerConfig.cpu().shares().ifPresent(shares -> requests.put("cpu", new Quantity(shares * 1000 / 1024 + "m")));
+        // shares are a docker weight; as a request, 2048 would reserve two whole cores per app
+        requests.put("cpu", new Quantity(containerConfig.cpu().request()));
         return new ResourceRequirementsBuilder().withLimits(limits).withRequests(requests).build();
     }
 
