@@ -20,6 +20,7 @@ import org.apache.commons.lang3.StringUtils;
 import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 @ApplicationScoped
 public class DockerNetworkService {
@@ -34,6 +35,14 @@ public class DockerNetworkService {
     // keyed by the container's name instead.
     private static final Pattern DEDICATED_NETWORK_BY_NAME =
             Pattern.compile("^fl-byname-(.+)-network-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$");
+
+    // Network names are capped at 128 chars, we stay at 125
+    private static final int MAX_NETWORK_NAME_LENGTH = 125;
+
+    // What is left of 125 chars for the container's name in fl-byname-<name>-network-<uuid>: a longer name is cut,
+    // never the uuid, so the name keeps matching DEDICATED_NETWORK_BY_NAME
+    static final int MAX_BY_NAME_CONTAINER_PART =
+            MAX_NETWORK_NAME_LENGTH - "fl-byname-".length() - "-network-".length() - 36;
 
     @Inject
     DockerClient dockerClient;
@@ -166,6 +175,16 @@ public class DockerNetworkService {
                 removeNetwork(network.getName());
             }
         }
+        // Not named after the container's id: the networks created before it existed (published port)
+        containerRunNetworkAO.findActiveNamesOfContainer(containerId).forEach(this::removeNetwork);
+    }
+
+    /**
+     * Removes the networks recorded for a run, for a start that failed - its container may never have been created,
+     * while a network for its published port already was.
+     */
+    public void removeTrackedNetworksOfRun(Long runId) {
+        containerRunNetworkAO.findActiveNamesOfRun(runId).forEach(this::removeNetwork);
     }
 
     public int removeOrphanedDedicatedNetworks() {
@@ -218,12 +237,20 @@ public class DockerNetworkService {
         }
     }
 
-    private boolean containerExistsByName(String containerName) {
-        return !dockerClient.listContainersCmd()
+    /**
+     * True when a container has this name - exactly: docker's name filter also matches any name containing it.
+     * A name at the length limit of fl-byname- networks may have been cut, so it only has to start the name then.
+     */
+    boolean containerExistsByName(String containerName) {
+        boolean mayBeCut = containerName.length() >= MAX_BY_NAME_CONTAINER_PART;
+        return dockerClient.listContainersCmd()
                 .withNameFilter(List.of(containerName))
                 .withShowAll(true)
                 .exec()
-                .isEmpty();
+                .stream()
+                .flatMap(container -> container.getNames() == null ? Stream.empty() : Arrays.stream(container.getNames()))
+                .map(name -> name.startsWith("/") ? name.substring(1) : name)
+                .anyMatch(name -> mayBeCut ? name.startsWith(containerName) : name.equals(containerName));
     }
 
     private boolean removeNetwork(String networkName) {
@@ -378,8 +405,8 @@ public class DockerNetworkService {
         // Docker may use the 15 char prefix of the network name
         // This is why the UUID is realtively early in the network name
         String networkName = "fl-" + containerId + "-network-" + UUID.randomUUID();
-        if (networkName.length() > 125) {
-            networkName = networkName.substring(0, 125);
+        if (networkName.length() > MAX_NETWORK_NAME_LENGTH) {
+            networkName = networkName.substring(0, MAX_NETWORK_NAME_LENGTH);
         }
 
         Log.infof("Creating dedicated network '%s' (internalOnly=%s)", networkName, internalOnly);
@@ -428,10 +455,7 @@ public class DockerNetworkService {
     public String createDedicatedNetworkForPublishedPort(Long runId, String containerName, ContainerNetworkAccess access) {
         Set<String> participants = resolveParticipants(access);
         boolean internalOnly = access.internalOnly();
-        String networkName = "fl-byname-" + containerName + "-network-" + UUID.randomUUID();
-        if (networkName.length() > 125) {
-            networkName = networkName.substring(0, 125);
-        }
+        String networkName = byNameNetworkName(containerName);
 
         Log.infof("Creating dedicated network '%s' for container '%s' before it exists, so its published port "
                 + "survives container start (internalOnly=%s)", networkName, containerName, internalOnly);
@@ -450,6 +474,12 @@ public class DockerNetworkService {
             throw ex;
         }
         return networkId;
+    }
+
+    static String byNameNetworkName(String containerName) {
+        String namePart = containerName.length() > MAX_BY_NAME_CONTAINER_PART
+                ? containerName.substring(0, MAX_BY_NAME_CONTAINER_PART) : containerName;
+        return "fl-byname-" + namePart + "-network-" + UUID.randomUUID();
     }
 
     private Set<String> resolveParticipants(ContainerNetworkAccess access) {

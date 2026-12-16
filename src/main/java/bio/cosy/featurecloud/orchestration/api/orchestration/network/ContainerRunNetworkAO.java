@@ -56,6 +56,24 @@ public class ContainerRunNetworkAO implements PanacheRepository<ContainerRunNetw
                 .toList();
     }
 
+    /** Networks recorded for the runs of a container and not removed yet - also those created before it existed. */
+    @Transactional
+    public List<String> findActiveNamesOfContainer(String containerId) {
+        return find("removed = false and exists (select r.id from this.containerRuns r where r.containerId = ?1)", containerId)
+                .stream()
+                .map(ContainerRunNetworkEntity::getName)
+                .toList();
+    }
+
+    /** Networks recorded for a run and not removed yet - its container may never have been created. */
+    @Transactional
+    public List<String> findActiveNamesOfRun(Long runId) {
+        return find("removed = false and exists (select r.id from this.containerRuns r where r.id = ?1)", runId)
+                .stream()
+                .map(ContainerRunNetworkEntity::getName)
+                .toList();
+    }
+
     private Optional<ContainerRunNetworkEntity> findActiveLocked(String name) {
         return find("name = ?1 and removed = false", name).withLock(LockModeType.PESSIMISTIC_WRITE).firstResultOptional();
     }
