@@ -16,6 +16,7 @@ import io.fabric8.kubernetes.api.model.VolumeBuilder;
 import io.fabric8.kubernetes.api.model.VolumeMount;
 import io.fabric8.kubernetes.api.model.VolumeMountBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.KubernetesClientTimeoutException;
 import io.fabric8.kubernetes.client.dsl.ExecWatch;
 import io.fabric8.kubernetes.client.dsl.PodResource;
 import io.fabric8.kubernetes.client.dsl.Resource;
@@ -49,6 +50,8 @@ public class KubernetesVolumeService implements OrchestrationVolumeService {
 
     private static final String HELPER_CONTAINER = "helper";
 
+    private static final int REMOVAL_WAIT_SECONDS = 120;
+
     @Inject
     KubernetesClient kubernetesClient;
 
@@ -62,6 +65,7 @@ public class KubernetesVolumeService implements OrchestrationVolumeService {
     public List<VolumeDTO> findVolumes(Map<String, String> labels, boolean unusedOnly) {
         Set<String> mounted = unusedOnly ? mountedClaims() : Set.of();
         return kubernetesClient.persistentVolumeClaims().withLabels(labels).list().getItems().stream()
+                .filter(KubernetesVolumeService::isLive)
                 .filter(claim -> !mounted.contains(claim.getMetadata().getName()))
                 .map(volumeMapper::mapClaimToDTO)
                 .toList();
@@ -69,14 +73,17 @@ public class KubernetesVolumeService implements OrchestrationVolumeService {
 
     @Override
     public Optional<VolumeDTO> findVolume(String name) {
-        return Optional.ofNullable(claimOf(name).get()).map(volumeMapper::mapClaimToDTO);
+        return Optional.ofNullable(claimOf(name).get()).filter(KubernetesVolumeService::isLive).map(volumeMapper::mapClaimToDTO);
     }
 
     @Override
     public VolumeDTO createVolume(String name, Map<String, String> labels) {
         PersistentVolumeClaim existing = claimOf(name).get();
-        if (existing != null) {
+        if (existing != null && isLive(existing)) {
             return volumeMapper.mapClaimToDTO(existing);
+        }
+        if (existing != null) {
+            awaitRemoval(name);
         }
         PersistentVolumeClaim claim = new PersistentVolumeClaimBuilder()
                 .withNewMetadata()
@@ -152,6 +159,20 @@ public class KubernetesVolumeService implements OrchestrationVolumeService {
 
     private Resource<PersistentVolumeClaim> claimOf(String name) {
         return kubernetesClient.persistentVolumeClaims().withName(KubernetesAppService.resourceNameOf(name));
+    }
+
+    // pvc-protection keeps a deleted claim until its pods are gone
+    private static boolean isLive(PersistentVolumeClaim claim) {
+        return claim.getMetadata().getDeletionTimestamp() == null;
+    }
+
+    private void awaitRemoval(String name) {
+        Log.infof("Waiting for removal of volume %s", name);
+        try {
+            claimOf(name).waitUntilCondition(Objects::isNull, REMOVAL_WAIT_SECONDS, TimeUnit.SECONDS);
+        } catch (KubernetesClientTimeoutException e) {
+            throw new IllegalStateException("Volume " + name + " was not removed within " + REMOVAL_WAIT_SECONDS + " s", e);
+        }
     }
 
     private Set<String> mountedClaims() {
