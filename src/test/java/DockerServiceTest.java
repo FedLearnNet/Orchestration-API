@@ -1,4 +1,4 @@
-import bio.cosy.featurecloud.orchestration.api.orchestration.DockerService;
+import bio.cosy.flnet.orchestration.api.orchestration.DockerService;
 import io.quarkus.test.common.http.TestHTTPEndpoint;
 import io.quarkus.test.junit.QuarkusTest;
 import io.restassured.http.ContentType;
@@ -26,8 +26,9 @@ public class DockerServiceTest {
                 .then()
                 .statusCode(200)
                 .contentType(ContentType.JSON)
-                .body("Containers", greaterThanOrEqualTo(0))
-                .body("Images", greaterThanOrEqualTo(0));
+                .body("runtime", equalTo("DOCKER"))
+                .body("containersTotal", greaterThanOrEqualTo(0))
+                .body("images", greaterThanOrEqualTo(0));
     }
 
     @Test

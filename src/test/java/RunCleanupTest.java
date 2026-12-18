@@ -1,5 +1,5 @@
-import bio.cosy.featurecloud.orchestration.api.orchestration.container.OpenRunsDTO;
-import bio.cosy.featurecloud.orchestration.api.orchestration.container.StartAppDTO;
+import bio.cosy.flnet.orchestration.api.orchestration.container.OpenRunsDTO;
+import bio.cosy.flnet.orchestration.api.orchestration.container.StartAppDTO;
 import io.quarkus.test.common.QuarkusTestResource;
 import io.quarkus.test.junit.QuarkusTest;
 import io.restassured.http.ContentType;
@@ -81,7 +81,7 @@ public class RunCleanupTest {
                 .when().post("/container")
                 .then()
                 .statusCode(200)
-                .extract().jsonPath().getString("Id");
+                .extract().jsonPath().getString("id");
     }
 
     private List<String> activeContainerIdsExcept(List<String> excluded) {
