@@ -156,20 +156,6 @@ public class DockerAppService {
     }
 
     public CreateContainerResponse startApplication(StartWorkflowNodeDTO dto, String inputVolumeName, String outputVolumeName) {
-        return startApplication(dto, inputVolumeName, outputVolumeName, null);
-    }
-
-    /**
-     * @param attachNetworkId when set, the container is created directly attached to this network
-     *                        instead of "none" - required for a published port
-     *                        (dto.getPublishContainerPort()) to actually work, since Docker fixes
-     *                        port forwarding to whatever network exists at container start and never
-     *                        rewires it on a later network change. See
-     *                        DockerNetworkService#createDedicatedNetworkForPublishedPort for how this
-     *                        network must be created (before this call) and why.
-     */
-    public CreateContainerResponse startApplication(StartWorkflowNodeDTO dto, String inputVolumeName, String outputVolumeName,
-                                                    String attachNetworkId) {
         Log.infof("Creating container for node %d in workflow %d", dto.getWorkflowNodeId(), dto.getWorkflowId());
 
         List<Mount> mounts = new ArrayList<>();
@@ -179,31 +165,10 @@ public class DockerAppService {
         if (StringUtils.isNotBlank(outputVolumeName)) {
             mounts.add(volumeMount(outputVolumeName, DockerVolumeType.OUTPUT));
         }
-        // without "none" docker attaches the default bridge with internet access; dedicated networks follow later -
-        // unless attachNetworkId is set, in which case that network IS the dedicated one, created ahead of time so a
-        // published port survives container start (see DockerNetworkService#createDedicatedNetworkForPublishedPort)
+        // without "none" docker attaches the default bridge with internet access; dedicated networks follow later
         HostConfig hostConfig = limitedHostConfig(dto.getNeedsHostAccess())
                 .withMounts(mounts)
-                .withNetworkMode(attachNetworkId != null ? attachNetworkId : "none");
-
-        // Port publishing happens at the Docker host/netfilter level and applies regardless of
-        // which bridge network the container ends up attached to later (connectContainerToNetworks
-        // detaches it from "none" and attaches the dedicated network) - so this is independent of
-        // that internet-access restriction, not in conflict with it.
-        ExposedPort exposedPort = null;
-        if (dto.getPublishContainerPort() != null) {
-            exposedPort = ExposedPort.tcp(dto.getPublishContainerPort());
-            Ports portBindings = new Ports();
-            Ports.Binding binding = dto.getPublishHostPort() != null
-                    ? Ports.Binding.bindPort(dto.getPublishHostPort())
-                    : Ports.Binding.empty();
-            portBindings.bind(exposedPort, binding);
-            hostConfig.withPortBindings(portBindings);
-            Log.infof("Publishing container port %d%s", dto.getPublishContainerPort(),
-                    dto.getPublishHostPort() != null
-                            ? " to host port " + dto.getPublishHostPort()
-                            : " to a Docker-assigned host port");
-        }
+                .withNetworkMode("none");
 
         Map<String, String> labels = LabelsHelper.createLabelsForWorkflowNode(dto.getWorkflowId(), dto.getWorkflowNodeId());
         dto.getEnvironments().stream()
@@ -211,7 +176,7 @@ public class DockerAppService {
                 .findFirst()
                 .ifPresent(env -> labels.put(DockerLabels.FEATURE_CLOUD_WORKFLOW_STEP.toString(), env.substring(APP_ID_ENV.length())));
 
-        return createAndStart(dto.getAppImage(), dto.getContainerName(), labels, dto.getEnvironments(), hostConfig, exposedPort);
+        return createAndStart(dto.getAppImage(), dto.getContainerName(), labels, dto.getEnvironments(), hostConfig);
     }
 
     public CreateContainerResponse startApplication(StartAppDTO dto) {
@@ -280,22 +245,13 @@ public class DockerAppService {
 
     private CreateContainerResponse createAndStart(String image, String name, Map<String, String> labels,
                                                    List<String> environments, HostConfig hostConfig) {
-        return createAndStart(image, name, labels, environments, hostConfig, null);
-    }
-
-    private CreateContainerResponse createAndStart(String image, String name, Map<String, String> labels,
-                                                   List<String> environments, HostConfig hostConfig,
-                                                   ExposedPort exposedPort) {
         Log.infof("Creating container image=%s name=%s labels=%s", image, name, labels);
-        var createCmd = dockerClient.createContainerCmd(image)
+        CreateContainerResponse container = dockerClient.createContainerCmd(image)
                 .withLabels(labels)
                 .withName(name)
                 .withEnv(environments)
-                .withHostConfig(hostConfig);
-        if (exposedPort != null) {
-            createCmd = createCmd.withExposedPorts(exposedPort);
-        }
-        CreateContainerResponse container = createCmd.exec();
+                .withHostConfig(hostConfig)
+                .exec();
         startContainer(container.getId());
         return container;
     }

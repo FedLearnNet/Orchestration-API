@@ -62,11 +62,6 @@ public class ContainerRunAO implements PanacheRepository<ContainerRunEntity> {
     }
 
     @Transactional
-    public void addNetworkToRun(Long id, ContainerRunNetworkEntity network) {
-        findByIdOptionalLocked(id).ifPresent(run -> run.getNetworks().add(network));
-    }
-
-    @Transactional
     public void setStatusStarted(Long id, String containerId) {
         findByIdOptionalLocked(id).ifPresent(run -> {
             run.setContainerId(containerId);

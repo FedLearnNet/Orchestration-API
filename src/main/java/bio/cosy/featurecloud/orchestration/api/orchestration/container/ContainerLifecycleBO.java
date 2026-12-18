@@ -85,12 +85,6 @@ public class ContainerLifecycleBO {
         } catch (Exception e) {
             Log.errorf(e, "Failed to remove the container of aborted run %d", runId);
         }
-        try {
-            // A network created for a published port exists before its container, which may never have been created
-            dockerNetworkService.removeTrackedNetworksOfRun(runId);
-        } catch (Exception e) {
-            Log.errorf(e, "Failed to remove the networks of aborted run %d", runId);
-        }
         containerRunAO.markAborted(runId);
     }
 

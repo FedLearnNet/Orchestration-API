@@ -28,18 +28,6 @@ public class ContainerRunNetworkAO implements PanacheRepository<ContainerRunNetw
         return network;
     }
 
-    /** For a network created before its container exists (published port): linked by the run instead. */
-    @Transactional
-    public ContainerRunNetworkEntity createForRun(String name, Long runId) {
-        ContainerRunNetworkEntity network = new ContainerRunNetworkEntity();
-        network.setName(name);
-        network.setRemoved(false);
-        network.setStatus(OrchestrationEntityStatus.INIT);
-        persist(network);
-        containerRunAO.addNetworkToRun(runId, network);
-        return network;
-    }
-
     @Transactional
     public void updateStatus(String name, OrchestrationEntityStatus status, boolean removed) {
         findActiveLocked(name).ifPresent(network -> {
@@ -51,24 +39,6 @@ public class ContainerRunNetworkAO implements PanacheRepository<ContainerRunNetw
     @Transactional
     public List<String> findOrphanedNames() {
         return find("removed = false and not exists (select r.id from this.containerRuns r where r.removed = false)")
-                .stream()
-                .map(ContainerRunNetworkEntity::getName)
-                .toList();
-    }
-
-    /** Networks recorded for the runs of a container and not removed yet - also those created before it existed. */
-    @Transactional
-    public List<String> findActiveNamesOfContainer(String containerId) {
-        return find("removed = false and exists (select r.id from this.containerRuns r where r.containerId = ?1)", containerId)
-                .stream()
-                .map(ContainerRunNetworkEntity::getName)
-                .toList();
-    }
-
-    /** Networks recorded for a run and not removed yet - its container may never have been created. */
-    @Transactional
-    public List<String> findActiveNamesOfRun(Long runId) {
-        return find("removed = false and exists (select r.id from this.containerRuns r where r.id = ?1)", runId)
                 .stream()
                 .map(ContainerRunNetworkEntity::getName)
                 .toList();

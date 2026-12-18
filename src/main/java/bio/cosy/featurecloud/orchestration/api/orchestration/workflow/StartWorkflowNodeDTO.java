@@ -32,13 +32,6 @@ public class StartWorkflowNodeDTO extends BaseStartDTO {
 
     private Boolean enableRemoteResultSaving = false;
 
-    // Flower SuperLink support: publishes a single container port to the host so clinics'
-    // SuperNodes can reach it directly. The host port is chosen by the caller (not auto-assigned
-    // by Docker) so no response-shape change is needed to report it back. Both null means no
-    // port is published, unchanged for every other tool.
-    private Integer publishContainerPort;
-    private Integer publishHostPort;
-
     // container of an external database joined to the app's network
     private String externalSource;
 

@@ -19,14 +19,8 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
-import java.net.ServerSocket;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -288,103 +282,6 @@ public class WorkflowIntegrationTest {
         }
     }
 
-
-    // Flower SuperLink support: a published port must actually be reachable from the host,
-    // independent of the dedicated-network/internet-access wiring applied afterwards.
-    @Test
-    public void publishedPortIsReachableFromHost() throws Exception {
-        int hostPort;
-        try (ServerSocket socket = new ServerSocket(0)) {
-            hostPort = socket.getLocalPort();
-        }
-
-        long workflowId = 998L;
-        StartWorkflowNodeDTO step = getStartDTO(1L);
-        step.setWorkflowId(workflowId);
-        step.setIsFistNode(true);
-        step.setPublishContainerPort(80);
-        step.setPublishHostPort(hostPort);
-        // Docker never wires up a published port on an "internal" network (confirmed separately -
-        // this is a different, orthogonal limitation from the one this test targets), so this needs
-        // internet access on for now to isolate the create-before-reconnect timing fix.
-        step.setNeedsInternetAccess(true);
-
-        try {
-            given()
-                    .contentType(ContentType.JSON)
-                    .body(step)
-                    .when().post("/container/workflow")
-                    .then()
-                    .statusCode(200)
-                    .body("Id", notNullValue());
-
-            assertPortBecomesReachable(hostPort);
-        } finally {
-            given()
-                    .when().delete("/docker/workflow/{workflowId}/cleanup", workflowId)
-                    .then()
-                    .statusCode(anyOf(is(200), is(204)));
-        }
-    }
-
-    // Docker's "internal" network flag can never coexist with a published port, and there's no other
-    // egress-restriction mechanism in orch-api today, so a published port now implies
-    // unrestricted outbound access instead of the request simply failing or the port silently
-    // never working.
-    @Test
-    public void publishedPortWorksEvenWhenInternetAccessWasDeclined() throws Exception {
-        int hostPort;
-        try (ServerSocket socket = new ServerSocket(0)) {
-            hostPort = socket.getLocalPort();
-        }
-
-        long workflowId = 996L;
-        StartWorkflowNodeDTO step = getStartDTO(1L);
-        step.setWorkflowId(workflowId);
-        step.setIsFistNode(true);
-        step.setPublishContainerPort(80);
-        step.setPublishHostPort(hostPort);
-        step.setNeedsInternetAccess(false);
-
-        try {
-            given()
-                    .contentType(ContentType.JSON)
-                    .body(step)
-                    .when().post("/container/workflow")
-                    .then()
-                    .statusCode(200)
-                    .body("Id", notNullValue());
-
-            assertPortBecomesReachable(hostPort);
-        } finally {
-            given()
-                    .when().delete("/docker/workflow/{workflowId}/cleanup", workflowId)
-                    .then()
-                    .statusCode(anyOf(is(200), is(204)));
-        }
-    }
-
-    private void assertPortBecomesReachable(int hostPort) throws Exception {
-        HttpClient client = HttpClient.newHttpClient();
-        HttpRequest request = HttpRequest.newBuilder(URI.create("http://localhost:" + hostPort + "/"))
-                .timeout(Duration.ofSeconds(5))
-                .build();
-
-        HttpResponse<String> response = null;
-        Exception lastFailure = null;
-        for (int attempt = 0; attempt < 10 && response == null; attempt++) {
-            try {
-                response = client.send(request, HttpResponse.BodyHandlers.ofString());
-            } catch (Exception e) {
-                lastFailure = e;
-                Thread.sleep(500);
-            }
-        }
-
-        Assertions.assertNotNull(response,
-                "Published port " + hostPort + " should become reachable from the host: " + lastFailure);
-        Assertions.assertEquals(200, response.statusCode(), "nginx should answer on the published host port");
-    }
 
     private StartWorkflowNodeDTO getStartDTO(Long workflowNodeId) {
         return getStartDTO(WORKFLOW_ID, workflowNodeId);
