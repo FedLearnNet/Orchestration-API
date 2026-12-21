@@ -1,0 +1,30 @@
+name: Weekly rebuild
+
+# Rebuilds latest (main) and staging (develop) on a fresh base image. The build rescans the image,
+# so vulnerabilities fixed upstream close without a code change.
+on:
+  schedule:
+    - cron: "0 4 * * 1" # Mondays 04:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rebuild:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    strategy:
+      fail-fast: false
+      matrix:
+        branch: [main, develop]
+    steps:
+      # Runs docker.yml on the branch itself, so image tag and scan results land on that branch.
+      # Unlike a push, a dispatch with GITHUB_TOKEN does start a workflow run.
+      - name: Build ${{ matrix.branch }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ matrix.branch }}
+        run: gh workflow run docker.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH"
